@@ -44,12 +44,16 @@ x, y, z, t, n = sp.symbols("x y z t n")
 
 LOCAL_DICT = {
     "x": x, "y": y, "z": z, "t": t, "n": n,
-    "sqrt": sp.sqrt, "cbrt": sp.cbrt, "abs": sp.Abs,
+    "sqrt": sp.sqrt, "cbrt": sp.cbrt, "root": sp.root,
+    "abs": sp.Abs, "Abs": sp.Abs,
     "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
     "asin": sp.asin, "acos": sp.acos, "atan": sp.atan,
     "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh,
     "log": sp.log, "ln": sp.log, "exp": sp.exp,
-    "pi": sp.pi, "e": sp.E, "i": sp.I, "I": sp.I,
+    "floor": sp.floor, "ceiling": sp.ceiling, "Mod": sp.Mod,
+    "Piecewise": sp.Piecewise, "Sum": sp.Sum, "Product": sp.Product,
+    "solve": sp.solve, "Eq": sp.Eq, "Rational": sp.Rational,
+    "pi": sp.pi, "e": sp.E, "E": sp.E, "i": sp.I, "I": sp.I,
     "oo": sp.oo, "inf": sp.oo,
     "factorial": sp.factorial, "gcd": sp.gcd, "lcm": sp.lcm,
     "binomial": sp.binomial,
@@ -316,23 +320,27 @@ x + y = 10: 7 + y = 10 -> y = 3", and "Substitute x = 7 and y = 3 into (xy)^2:
 SymPy as the solver in the explanation. Use LaTeX delimited by $$...$$ for important
 equations. End every solvable math answer with exactly one <sympy>...</sympy> tag.
 The tag must contain only a SymPy-compatible expression, equation, or supported call
-such as diff(x**3 + 2*x, x); never put prose or code in it. For equations, include
+such as diff(x**3 + 2*x, x); never put prose, print(), or other code in it. In the tag,
+use standard SymPy syntax: log(x), acos(x), Abs(x), and ** for exponents. Do not use
+ln(x), arccos(x), absolute-value bars, or ^ for exponentiation. For equations, include
 the equation (for example 2*x + 5 = 15), not a guessed solution. Ask a concise
 follow-up question without a tag if essential information is missing. Use earlier
 turns to resolve follow-up references, but do not claim SymPy verified anything
 yourself."""
 
 AGENT_FUNCTION_NAMES = {
-    "sqrt", "cbrt", "abs", "sin", "cos", "tan", "asin", "acos", "atan",
-    "sinh", "cosh", "tanh", "log", "ln", "exp", "factorial", "gcd", "lcm",
-    "binomial", "Rational", "diff", "differentiate", "derivative", "integrate",
-    "integral", "limit",
+    "sqrt", "cbrt", "root", "abs", "Abs", "sin", "cos", "tan", "asin",
+    "acos", "atan", "sinh", "cosh", "tanh", "log", "ln", "exp", "factorial",
+    "binomial", "gcd", "lcm", "floor", "ceiling", "Mod", "Piecewise", "Sum",
+    "Product", "limit", "diff", "integrate", "solve", "Eq", "Rational",
+    "differentiate", "derivative", "integral",
 }
 AGENT_ALLOWED_NAMES = set(LOCAL_DICT) | AGENT_FUNCTION_NAMES
 AGENT_AST_NODES = (
     ast.Expression, ast.Constant, ast.Name, ast.Load, ast.BinOp, ast.UnaryOp,
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod, ast.UAdd, ast.USub,
-    ast.Call,
+    ast.Call, ast.Tuple, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE,
+    ast.Gt, ast.GtE, ast.BoolOp, ast.And, ast.Or,
 )
 
 
@@ -370,7 +378,7 @@ def _normalize_agent_expression(text: str) -> str:
 def _validate_agent_expression(text: str):
     """Reject Python syntax outside the calculator's small math-expression grammar."""
     expression = _normalize_agent_expression(text)
-    if not expression or not re.fullmatch(r"[A-Za-z0-9_+\-*/^().,\s=]+", expression):
+    if not expression or not re.fullmatch(r"[A-Za-z0-9_+\-*/^().,<>=\s]+", expression):
         raise ValueError("The math expression contains unsupported characters.")
     if "__" in expression:
         raise ValueError("The math expression contains an unsupported name.")
@@ -401,12 +409,13 @@ def _validate_agent_expression(text: str):
         if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
             raise ValueError("Only numeric constants are supported.")
         if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id not in AGENT_FUNCTION_NAMES:
+                raise ValueError(f"Unsupported SymPy function: {node.func.id}")
             if (
                 not isinstance(node.func, ast.Name)
-                or node.func.id not in AGENT_FUNCTION_NAMES
                 or node.keywords
             ):
-                raise ValueError("Only supported SymPy math functions may be called.")
+                raise ValueError("Only supported SymPy functions may be called.")
 
 
 def _evaluate_agent_expression(expression_text: str):
