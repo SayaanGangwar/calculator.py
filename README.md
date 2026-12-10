@@ -47,9 +47,10 @@ python -m streamlit run calculator.py
 The AI Math Agent works without an API key. To enable hosted explanations, set
 `GEMINI_API_KEY` or `OPENAI_API_KEY` in the environment or Streamlit secrets.
 The downloaded Stlite app instead accepts a Gemini API key in its sidebar and
-sends Gemini requests directly from the browser. The browser remembers that key
-in local storage; local Streamlit runs continue to load keys from Streamlit
-secrets.
+sends Gemini requests directly from the browser. The key stays in the current
+app session and is not saved in the page URL or browser storage; enter it again
+after reloading the app. Local Streamlit runs continue to load keys from
+Streamlit secrets.
 *(If running in **GitHub Codespaces**, click **Open in Browser** when prompted, or open the **Ports** tab and click the globe icon next to port `8501`.)*
 
 ---

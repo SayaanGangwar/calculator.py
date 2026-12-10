@@ -742,32 +742,6 @@ def _clean_agent_api_key(value):
     return key or None
 
 
-def _load_browser_agent_api_key():
-    if sys.platform != "emscripten" or "ai_agent_api_key" in st.session_state:
-        return
-    try:
-        import js  # type: ignore[import-not-found]
-
-        saved_key = js.window.localStorage.getItem("omnimath_gemini_api_key")
-    except Exception:
-        return
-    if saved_key:
-        st.session_state["ai_agent_api_key"] = str(saved_key)
-
-
-def _save_browser_agent_api_key():
-    key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
-    try:
-        import js  # type: ignore[import-not-found]
-
-        if key:
-            js.window.localStorage.setItem("omnimath_gemini_api_key", key)
-        else:
-            js.window.localStorage.removeItem("omnimath_gemini_api_key")
-    except Exception:
-        pass
-
-
 def _configured_agent_api_key():
     try:
         key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
@@ -3943,15 +3917,13 @@ st.sidebar.download_button(
     mime="text/html",
     key="download_offline_calculator",
 )
-_load_browser_agent_api_key()
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
 if sys.platform == "emscripten":
     st.sidebar.text_input(
         "Gemini API Key",
         type="password",
         key="ai_agent_api_key",
-        on_change=_save_browser_agent_api_key,
-        help="The key is used by this browser to call Gemini directly.",
+        help="The key is used for Gemini requests during this app session only.",
     )
 elif configured_agent_key:
     st.sidebar.caption(
