@@ -823,7 +823,7 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                 with genai.Client(
                     api_key=api_key,
                     http_options=types.HttpOptions(
-                        timeout=4000,
+                        timeout=30000,
                         retry_options=types.HttpRetryOptions(attempts=1),
                     ),
                 ) as client:
