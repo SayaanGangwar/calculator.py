@@ -327,14 +327,16 @@ x + y = 10: 7 + y = 10 -> y = 3", and "Substitute x = 7 and y = 3 into (xy)^2:
 (7 × 3)^2 = 21^2 = 441". Do not show raw LaTeX solution-set notation or refer to
 SymPy as the solver in the explanation. Use LaTeX delimited by $$...$$ for important
 equations. End every solvable math answer with exactly one <sympy>...</sympy> tag.
-The tag must contain only a SymPy-compatible expression, equation, or supported call
-such as diff(x**3 + 2*x, x); never put prose, print(), or other code in it. In the tag,
-use standard SymPy syntax: log(x), acos(x), Abs(x), and ** for exponents. Do not use
-ln(x), arccos(x), absolute-value bars, or ^ for exponentiation. For equations, include
-the equation (for example 2*x + 5 = 15), not a guessed solution. Ask a concise
-follow-up question without a tag if essential information is missing. Use earlier
-turns to resolve follow-up references, but do not claim SymPy verified anything
-yourself."""
+For conceptual, proof-based, or other questions without a single computable algebraic
+or numerical expression, set sympy_expression to null and end with <sympy>null</sympy>
+(or use <sympy>NONE</sympy>); do not invent an expression. For solvable answers, the
+tag must contain only a SymPy-compatible expression, equation, or supported call such
+as diff(x**3 + 2*x, x); never put prose, print(), or other code in it. In the tag, use
+standard SymPy syntax: log(x), acos(x), Abs(x), and ** for exponents. Do not use ln(x),
+arccos(x), absolute-value bars, or ^ for exponentiation. For equations, include the
+equation (for example 2*x + 5 = 15), not a guessed solution. Ask a concise follow-up
+question without a tag if essential information is missing. Use earlier turns to
+resolve follow-up references, but do not claim SymPy verified anything yourself."""
 
 AGENT_FUNCTION_NAMES = {
     "sqrt", "cbrt", "root", "abs", "Abs", "sin", "cos", "tan", "asin",
@@ -1298,6 +1300,13 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
         response_text += "\n\n*No SymPy expression was provided for verification.*"
         return response_text, None, None, provider.title()
     expression_text = match.group(1).strip()
+    if expression_text.strip("\"'").casefold() in {"null", "none"}:
+        return (
+            response_text,
+            None,
+            None,
+            f"{provider.title()} (conceptual/proof question)",
+        )
     try:
         value = _agent_sympy_result(expression_text)[0]
         result_latex = _agent_result_latex(value)
