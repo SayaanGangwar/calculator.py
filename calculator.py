@@ -870,7 +870,6 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                             system_instruction=AI_AGENT_SYSTEM_PROMPT,
                             temperature=0.1,
                             automatic_continuation=False,
-                            thinking_config=types.ThinkingConfig(thinking_budget=0),
                         ),
                     )
                     for chunk in response_stream:
