@@ -835,7 +835,7 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                         for message in conversation
                     ]
                     response_stream = client.models.generate_content_stream(
-                        model="gemini-2.5-flash",
+                        model="gemini-3.5-flash-lite",
                         contents=contents,
                         config=types.GenerateContentConfig(
                             system_instruction=AI_AGENT_SYSTEM_PROMPT,
