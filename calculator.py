@@ -3937,13 +3937,12 @@ st.sidebar.download_button(
 )
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
 if sys.platform == "emscripten":
-    with st.sidebar.expander("AI Math Agent API key"):
-        st.text_input(
-            "Gemini API key",
-            type="password",
-            key="ai_agent_api_key",
-            help="The key is used by this browser to call Gemini directly.",
-        )
+    st.sidebar.text_input(
+        "Gemini API Key",
+        type="password",
+        key="ai_agent_api_key",
+        help="The key is used by this browser to call Gemini directly.",
+    )
 elif configured_agent_key:
     st.sidebar.caption(
         f"AI Math Agent API key detected ({configured_agent_provider.title()})."
