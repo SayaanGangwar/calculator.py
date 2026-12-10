@@ -53,6 +53,11 @@ LOCAL_DICT = {
     "floor": sp.floor, "ceiling": sp.ceiling, "Mod": sp.Mod,
     "Piecewise": sp.Piecewise, "Sum": sp.Sum, "Product": sp.Product,
     "solve": sp.solve, "Eq": sp.Eq, "Rational": sp.Rational,
+    "Limit": sp.Limit, "Integral": sp.Integral, "Derivative": sp.Derivative,
+    "Matrix": sp.Matrix, "Symbol": sp.Symbol, "symbols": sp.symbols,
+    "Function": sp.Function, "simplify": sp.simplify, "expand": sp.expand,
+    "factor": sp.factor, "limit": sp.limit, "integrate": sp.integrate,
+    "diff": sp.diff,
     "pi": sp.pi, "e": sp.E, "E": sp.E, "i": sp.I, "I": sp.I,
     "oo": sp.oo, "inf": sp.oo,
     "factorial": sp.factorial, "gcd": sp.gcd, "lcm": sp.lcm,
@@ -191,7 +196,7 @@ def _split_top_level_commas(text: str):
 
 
 def _parse_calculus_call(text: str):
-    call = re.fullmatch(r"(diff|differentiate|derivative|integrate|integral|limit)\s*\((.*)\)", text, re.I)
+    call = re.fullmatch(r"(diff|differentiate|derivative|integrate|integral|limit)\s*\((.*)\)", text)
     if not call:
         return None
 
@@ -303,7 +308,10 @@ def parse_homework_expression(text: str):
         return sp.expand(clean_and_parse(expand_match.group(1))), "expression", None
     if text.startswith("[["):
         return sp.Matrix(ast.literal_eval(text)), "matrix", None
-    return sp.simplify(clean_and_parse(text)), "expression", None
+    value = clean_and_parse(text)
+    if isinstance(value, sp.Basic):
+        value = sp.simplify(value)
+    return value, "expression", None
 
 
 AI_AGENT_SYSTEM_PROMPT = """You are OmniMath's math tutor. Interpret the user's natural-language
@@ -333,14 +341,16 @@ AGENT_FUNCTION_NAMES = {
     "acos", "atan", "sinh", "cosh", "tanh", "log", "ln", "exp", "factorial",
     "binomial", "gcd", "lcm", "floor", "ceiling", "Mod", "Piecewise", "Sum",
     "Product", "limit", "diff", "integrate", "solve", "Eq", "Rational",
-    "differentiate", "derivative", "integral",
+    "Limit", "Integral", "Derivative", "Matrix", "Symbol", "symbols",
+    "Function", "simplify", "expand", "factor", "differentiate", "derivative",
+    "integral",
 }
 AGENT_ALLOWED_NAMES = set(LOCAL_DICT) | AGENT_FUNCTION_NAMES
 AGENT_AST_NODES = (
     ast.Expression, ast.Constant, ast.Name, ast.Load, ast.BinOp, ast.UnaryOp,
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod, ast.UAdd, ast.USub,
-    ast.Call, ast.Tuple, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE,
-    ast.Gt, ast.GtE, ast.BoolOp, ast.And, ast.Or,
+    ast.Call, ast.Tuple, ast.List, ast.Compare, ast.Eq, ast.NotEq, ast.Lt,
+    ast.LtE, ast.Gt, ast.GtE, ast.BoolOp, ast.And, ast.Or,
 )
 
 
@@ -378,7 +388,9 @@ def _normalize_agent_expression(text: str) -> str:
 def _validate_agent_expression(text: str):
     """Reject Python syntax outside the calculator's small math-expression grammar."""
     expression = _normalize_agent_expression(text)
-    if not expression or not re.fullmatch(r"[A-Za-z0-9_+\-*/^().,<>=\s]+", expression):
+    if not expression or not re.fullmatch(
+        r"[A-Za-z0-9_+\-*/^().,\[\]<>=\s'\"]+", expression
+    ):
         raise ValueError("The math expression contains unsupported characters.")
     if "__" in expression:
         raise ValueError("The math expression contains an unsupported name.")
@@ -406,8 +418,10 @@ def _validate_agent_expression(text: str):
             raise ValueError("The math expression contains unsupported syntax.")
         if isinstance(node, ast.Name) and node.id not in AGENT_ALLOWED_NAMES:
             raise ValueError(f"Unsupported math name: {node.id}")
-        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float)):
-            raise ValueError("Only numeric constants are supported.")
+        if isinstance(node, ast.Constant) and not isinstance(
+            node.value, (int, float, str)
+        ):
+            raise ValueError("Only numeric or string constants are supported.")
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id not in AGENT_FUNCTION_NAMES:
                 raise ValueError(f"Unsupported SymPy function: {node.func.id}")
@@ -423,8 +437,12 @@ def _evaluate_agent_expression(expression_text: str):
     expression_text = _normalize_agent_expression(expression_text)
     calculus_result = _parse_calculus_call(expression_text)
     if calculus_result:
-        return calculus_result[0], calculus_result[1], calculus_result[2]
-    return parse_homework_expression(expression_text)
+        value, operation, source = calculus_result
+    else:
+        value, operation, source = parse_homework_expression(expression_text)
+    if isinstance(value, (sp.Limit, sp.Integral, sp.Derivative)):
+        value = value.doit()
+    return value, operation, source
 
 
 def _agent_result_latex(value) -> str:
@@ -1280,9 +1298,26 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
         response_text += "\n\n*No SymPy expression was provided for verification.*"
         return response_text, None, None, provider.title()
     expression_text = match.group(1).strip()
-    value = _agent_sympy_result(expression_text)[0]
+    try:
+        value = _agent_sympy_result(expression_text)[0]
+        result_latex = _agent_result_latex(value)
+    except (
+        RuntimeError,
+        ValueError,
+        TypeError,
+        SyntaxError,
+        NameError,
+        ZeroDivisionError,
+        NotImplementedError,
+    ) as exc:
+        response_text += (
+            "\n\n*SymPy could not verify the expression "
+            f"({type(exc).__name__}: {exc}); Gemini's worked steps are shown "
+            "without a verified result.*"
+        )
+        return response_text, None, None, provider.title()
     response_text += (
-        f"\n\n**SymPy-verified result:** $$ { _agent_result_latex(value) } $$"
+        f"\n\n**SymPy-verified result:** $$ {result_latex} $$"
     )
     graph_expression = (
         sp.sstr(value)
