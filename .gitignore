@@ -1,3 +1,4 @@
 streamlit/secrets.toml
 .env
 .streamlit/secrets.toml
+echo "__pycahche__/" >> .gitignore

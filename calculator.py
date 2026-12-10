@@ -1,5 +1,4 @@
 import ast
-import asyncio
 import inspect
 import json
 import math
@@ -743,6 +742,26 @@ def _clean_agent_api_key(value):
     return key or None
 
 
+def _load_browser_agent_api_key():
+    if sys.platform != "emscripten" or "ai_agent_api_key" in st.session_state:
+        return
+    from js import localStorage
+
+    saved_key = localStorage.getItem("omnimath_gemini_api_key")
+    if saved_key:
+        st.session_state["ai_agent_api_key"] = str(saved_key)
+
+
+def _save_browser_agent_api_key():
+    from js import localStorage
+
+    key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
+    if key:
+        localStorage.setItem("omnimath_gemini_api_key", key)
+    else:
+        localStorage.removeItem("omnimath_gemini_api_key")
+
+
 def _configured_agent_api_key():
     try:
         key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
@@ -841,70 +860,53 @@ def explain_any_math_locally(raw_text: str) -> str:
 def _request_agent_completion(provider: str, api_key: str, conversation):
     if provider == "gemini":
         if sys.platform == "emscripten":
-            async def fetch_response():
-                from pyodide.ffi import JsException
-                from pyodide.http import pyfetch
-
-                contents = [
+            body = {
+                "systemInstruction": {
+                    "parts": [{"text": AI_AGENT_SYSTEM_PROMPT}],
+                },
+                "contents": [
                     {
                         "role": "model" if message["role"] == "assistant" else "user",
                         "parts": [{"text": message["content"]}],
                     }
                     for message in conversation
-                ]
-                body = {
-                    "systemInstruction": {
-                        "parts": [{"text": AI_AGENT_SYSTEM_PROMPT}],
-                    },
-                    "contents": contents,
-                    "generationConfig": {"temperature": 0.1},
-                }
-                try:
-                    response = await pyfetch(
-                        "https://generativelanguage.googleapis.com/v1beta/"
-                        "models/gemini-3.5-flash-lite:generateContent",
-                        method="POST",
-                        headers={
-                            "Content-Type": "application/json",
-                            "x-goog-api-key": api_key,
-                        },
-                        body=json.dumps(body),
-                    )
-                    payload = await response.json()
-                except JsException as exc:
-                    raise RuntimeError(f"Gemini API request failed: {exc}") from exc
-                except (ValueError, TypeError) as exc:
-                    raise RuntimeError(
-                        "The Gemini API returned an invalid response."
-                    ) from exc
+                ],
+                "generationConfig": {"temperature": 0.1},
+            }
+            request = Request(
+                "https://generativelanguage.googleapis.com/v1beta/"
+                "models/gemini-3.5-flash-lite:generateContent",
+                data=json.dumps(body).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+                method="POST",
+            )
+            try:
+                with urlopen(request, timeout=30) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+            except HTTPError as exc:
+                details = exc.read().decode("utf-8", errors="replace")[:500]
+                raise RuntimeError(
+                    f"Gemini API returned HTTP {exc.code}: {details}"
+                ) from exc
+            except (URLError, TimeoutError, OSError) as exc:
+                raise RuntimeError(f"Could not reach the Gemini API: {exc}") from exc
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RuntimeError("The Gemini API returned an invalid response.") from exc
 
-                if response.status >= 400:
-                    error = payload.get("error", {}) if isinstance(payload, dict) else {}
-                    details = (
-                        error.get("message", str(error))
-                        if isinstance(error, dict)
-                        else str(error)
-                    )
-                    raise RuntimeError(
-                        f"Gemini API returned HTTP {response.status}: {details}"
-                    )
-                try:
-                    text = "".join(
-                        part["text"]
-                        for part in payload["candidates"][0]["content"]["parts"]
-                        if isinstance(part.get("text"), str)
-                    )
-                except (KeyError, IndexError, TypeError) as exc:
-                    raise RuntimeError(
-                        "The Gemini API response did not contain generated text."
-                    ) from exc
-                if not text:
-                    raise RuntimeError(
-                        "The Gemini API response did not contain generated text."
-                    )
-                return text
-
-            return [asyncio.run(fetch_response())]
+            try:
+                text = payload["candidates"][0]["content"]["parts"][0]["text"]
+            except (KeyError, IndexError, TypeError) as exc:
+                raise RuntimeError(
+                    "The Gemini API response did not contain generated text."
+                ) from exc
+            if not isinstance(text, str):
+                raise RuntimeError(
+                    "The Gemini API response did not contain generated text."
+                )
+            return [text]
 
         import httpx
         from google import genai
@@ -3935,12 +3937,14 @@ st.sidebar.download_button(
     mime="text/html",
     key="download_offline_calculator",
 )
+_load_browser_agent_api_key()
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
 if sys.platform == "emscripten":
     st.sidebar.text_input(
         "Gemini API Key",
         type="password",
         key="ai_agent_api_key",
+        on_change=_save_browser_agent_api_key,
         help="The key is used by this browser to call Gemini directly.",
     )
 elif configured_agent_key:
