@@ -745,21 +745,27 @@ def _clean_agent_api_key(value):
 def _load_browser_agent_api_key():
     if sys.platform != "emscripten" or "ai_agent_api_key" in st.session_state:
         return
-    from js import localStorage
+    try:
+        import js  # type: ignore[import-not-found]
 
-    saved_key = localStorage.getItem("omnimath_gemini_api_key")
+        saved_key = js.window.localStorage.getItem("omnimath_gemini_api_key")
+    except Exception:
+        return
     if saved_key:
         st.session_state["ai_agent_api_key"] = str(saved_key)
 
 
 def _save_browser_agent_api_key():
-    from js import localStorage
-
     key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
-    if key:
-        localStorage.setItem("omnimath_gemini_api_key", key)
-    else:
-        localStorage.removeItem("omnimath_gemini_api_key")
+    try:
+        import js  # type: ignore[import-not-found]
+
+        if key:
+            js.window.localStorage.setItem("omnimath_gemini_api_key", key)
+        else:
+            js.window.localStorage.removeItem("omnimath_gemini_api_key")
+    except Exception:
+        pass
 
 
 def _configured_agent_api_key():
