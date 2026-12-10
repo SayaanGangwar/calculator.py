@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import inspect
 import json
 import math
@@ -765,6 +766,9 @@ def _configured_agent_api_key():
 
 
 def _agent_api_configuration():
+    if sys.platform == "emscripten":
+        user_key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
+        return ("gemini", user_key) if user_key else (None, None)
     provider, key = _configured_agent_api_key()
     if key:
         return provider, key
@@ -835,13 +839,73 @@ def explain_any_math_locally(raw_text: str) -> str:
     )
 
 def _request_agent_completion(provider: str, api_key: str, conversation):
-    if sys.platform == "emscripten":
-        raise RuntimeError(
-            "Hosted AI providers are unavailable in the browser app; "
-            "using the local SymPy agent."
-        )
-
     if provider == "gemini":
+        if sys.platform == "emscripten":
+            async def fetch_response():
+                from pyodide.ffi import JsException
+                from pyodide.http import pyfetch
+
+                contents = [
+                    {
+                        "role": "model" if message["role"] == "assistant" else "user",
+                        "parts": [{"text": message["content"]}],
+                    }
+                    for message in conversation
+                ]
+                body = {
+                    "systemInstruction": {
+                        "parts": [{"text": AI_AGENT_SYSTEM_PROMPT}],
+                    },
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.1},
+                }
+                try:
+                    response = await pyfetch(
+                        "https://generativelanguage.googleapis.com/v1beta/"
+                        "models/gemini-3.5-flash-lite:generateContent",
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "x-goog-api-key": api_key,
+                        },
+                        body=json.dumps(body),
+                    )
+                    payload = await response.json()
+                except JsException as exc:
+                    raise RuntimeError(f"Gemini API request failed: {exc}") from exc
+                except (ValueError, TypeError) as exc:
+                    raise RuntimeError(
+                        "The Gemini API returned an invalid response."
+                    ) from exc
+
+                if response.status >= 400:
+                    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+                    details = (
+                        error.get("message", str(error))
+                        if isinstance(error, dict)
+                        else str(error)
+                    )
+                    raise RuntimeError(
+                        f"Gemini API returned HTTP {response.status}: {details}"
+                    )
+                try:
+                    text = "".join(
+                        part["text"]
+                        for part in payload["candidates"][0]["content"]["parts"]
+                        if isinstance(part.get("text"), str)
+                    )
+                except (KeyError, IndexError, TypeError) as exc:
+                    raise RuntimeError(
+                        "The Gemini API response did not contain generated text."
+                    ) from exc
+                if not text:
+                    raise RuntimeError(
+                        "The Gemini API response did not contain generated text."
+                    )
+                return text
+
+            return [asyncio.run(fetch_response())]
+
         import httpx
         from google import genai
         from google.genai import types
@@ -1273,7 +1337,7 @@ def _local_agent_response(prompt: str, conversation):
 
 def _generate_agent_response(prompt: str, conversation, stream_writer=None):
     provider, api_key = _agent_api_configuration()
-    if not api_key or sys.platform == "emscripten":
+    if not api_key:
         answer, target, send_expression = _local_agent_response(prompt, conversation)
         return answer, target, send_expression, "Local SymPy"
 
@@ -1353,13 +1417,7 @@ def render_ai_math_agent():
         "Ask a math question or word problem, then continue with follow-ups. "
         "Every parsed result is evaluated by SymPy."
     )
-    if sys.platform == "emscripten":
-        st.warning(
-            "Hosted AI providers are unavailable in this browser app. "
-            "Natural-language word problems need the hosted AI service; "
-            "SymPy-only mode accepts supported math expressions."
-        )
-    elif not _agent_api_configuration()[1]:
+    if not _agent_api_configuration()[1]:
         st.warning(
             "No AI API key is configured. Natural-language word problems need an "
             "active Gemini API key; SymPy-only mode accepts supported math expressions."
@@ -3878,7 +3936,15 @@ st.sidebar.download_button(
     key="download_offline_calculator",
 )
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
-if configured_agent_key:
+if sys.platform == "emscripten":
+    with st.sidebar.expander("AI Math Agent API key"):
+        st.text_input(
+            "Gemini API key",
+            type="password",
+            key="ai_agent_api_key",
+            help="The key is used by this browser to call Gemini directly.",
+        )
+elif configured_agent_key:
     st.sidebar.caption(
         f"AI Math Agent API key detected ({configured_agent_provider.title()})."
     )
