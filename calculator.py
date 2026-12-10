@@ -337,7 +337,30 @@ AGENT_AST_NODES = (
 
 
 def _normalize_agent_expression(text: str) -> str:
-    expression = text.strip().replace("^", "**")
+    expression = text.translate(str.maketrans({
+        "·": "*",
+        "∙": "*",
+        "⋅": "*",
+        "×": "*",
+        "÷": "/",
+        "−": "-",
+        "–": "-",
+        "—": "-",
+        "⁺": "^+",
+        "⁻": "^-",
+        "⁰": "^0",
+        "¹": "^1",
+        "²": "^2",
+        "³": "^3",
+        "⁴": "^4",
+        "⁵": "^5",
+        "⁶": "^6",
+        "⁷": "^7",
+        "⁸": "^8",
+        "⁹": "^9",
+        "ⁿ": "^n",
+        "π": "pi",
+    })).strip().replace("^", "**")
     expression = re.sub(r"(?<=\d)\s*(?=[A-Za-z(])", "*", expression)
     expression = re.sub(r"\b([xyztn])\s*(?=\()", r"\1*", expression)
     expression = re.sub(r"(?<=\))\s*(?=\()", "*", expression)
@@ -683,18 +706,32 @@ def _agent_solution_steps(expression_text: str, value, operation: str, source):
     return [f"SymPy evaluated the translated math exactly: \\({ _agent_result_latex(value) }\\)."]
 
 
+def _clean_agent_api_key(value):
+    if value is None:
+        return None
+    key = re.sub(r"^[\s,]+|[\s,]+$", "", str(value))
+    return key or None
+
+
 def _configured_agent_api_key():
-    for provider, name in (("gemini", "GEMINI_API_KEY"), ("openai", "OPENAI_API_KEY")):
-        key = os.environ.get(name)
-        if key:
-            return provider, key
     try:
-        for provider, name in (("gemini", "GEMINI_API_KEY"), ("openai", "OPENAI_API_KEY")):
-            key = st.secrets.get(name)
-            if key:
-                return provider, str(key)
+        key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
     except FileNotFoundError:
-        pass
+        key = None
+    if not key:
+        key = _clean_agent_api_key(os.getenv("GEMINI_API_KEY"))
+    if key:
+        return "gemini", key
+
+    key = _clean_agent_api_key(os.getenv("OPENAI_API_KEY"))
+    if key:
+        return "openai", key
+    try:
+        key = _clean_agent_api_key(st.secrets.get("OPENAI_API_KEY"))
+    except FileNotFoundError:
+        key = None
+    if key:
+        return "openai", key
     return None, None
 
 
@@ -702,7 +739,7 @@ def _agent_api_configuration():
     provider, key = _configured_agent_api_key()
     if key:
         return provider, key
-    user_key = st.session_state.get("ai_agent_api_key", "").strip()
+    user_key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
     if user_key:
         return st.session_state.get("ai_agent_provider", "gemini"), user_key
     return None, None
@@ -1168,6 +1205,29 @@ def _local_agent_response(prompt: str, conversation):
                 flags=re.IGNORECASE,
             )
             equation_text = equation_text.rstrip(")") + ", x)"
+        unknown_names = [
+            name.lower()
+            for name in re.findall(r"\b[A-Za-z_]\w*\b", equation_text)
+            if name not in AGENT_ALLOWED_NAMES
+        ]
+        prompt_words = [
+            name.lower() for name in re.findall(r"\b[A-Za-z_]\w*\b", prompt)
+        ]
+        natural_language_markers = {
+            "and", "are", "calculate", "compute", "each", "find", "have", "has",
+            "how", "is", "many", "much", "of", "per", "please", "solve", "then",
+            "the", "what", "when", "where", "with",
+        }
+        if (
+            any(name in natural_language_markers for name in unknown_names + prompt_words)
+            or sum(len(name) > 1 for name in unknown_names) > 1
+        ):
+            return (
+                "Natural-language word problems need an active Gemini API key. "
+                "In SymPy-only mode, enter a supported math expression instead.",
+                None,
+                None,
+            )
     value, operation, source = _agent_sympy_result(equation_text)
     steps = _agent_solution_steps(equation_text, value, operation, source)
     answer_text = "\n\n".join(
@@ -1184,26 +1244,22 @@ def _local_agent_response(prompt: str, conversation):
 
 def _generate_agent_response(prompt: str, conversation, stream_writer=None):
     provider, api_key = _agent_api_configuration()
-    if not api_key:
+    if not api_key or sys.platform == "emscripten":
         answer, target, send_expression = _local_agent_response(prompt, conversation)
         return answer, target, send_expression, "Local SymPy"
 
-    try:
-        completion = _request_agent_completion(provider, api_key, conversation)
-        if provider == "gemini":
-            raw_chunks = []
-            if stream_writer:
-                stream_writer(
-                    _agent_visible_response_chunks(completion, raw_chunks)
-                )
-            else:
-                raw_chunks.extend(completion)
-            raw_response = "".join(raw_chunks)
+    completion = _request_agent_completion(provider, api_key, conversation)
+    if provider == "gemini":
+        raw_chunks = []
+        if stream_writer:
+            stream_writer(
+                _agent_visible_response_chunks(completion, raw_chunks)
+            )
         else:
-            raw_response = completion
-    except RuntimeError:
-        answer, target, send_expression = _local_agent_response(prompt, conversation)
-        return answer, target, send_expression, "Local SymPy"
+            raw_chunks.extend(completion)
+        raw_response = "".join(raw_chunks)
+    else:
+        raw_response = completion
     match = re.search(r"<sympy>\s*(.*?)\s*</sympy>", raw_response, re.IGNORECASE | re.DOTALL)
     response_text = re.sub(
         r"\s*<sympy>.*?</sympy>\s*",
@@ -1244,6 +1300,17 @@ def render_ai_math_agent():
         "Ask a math question or word problem, then continue with follow-ups. "
         "Every parsed result is evaluated by SymPy."
     )
+    if sys.platform == "emscripten":
+        st.warning(
+            "Hosted AI providers are unavailable in this browser app. "
+            "Natural-language word problems need the hosted AI service; "
+            "SymPy-only mode accepts supported math expressions."
+        )
+    elif not _agent_api_configuration()[1]:
+        st.warning(
+            "No AI API key is configured. Natural-language word problems need an "
+            "active Gemini API key; SymPy-only mode accepts supported math expressions."
+        )
     conversation = st.session_state.setdefault("ai_chat", [])
     for index, message in enumerate(conversation):
         with st.chat_message(message["role"]):
@@ -1279,7 +1346,8 @@ def render_ai_math_agent():
         ) as exc:
             answer = f"I couldn't solve that request: {exc}"
             target = send_expression = None
-            mode = "SymPy"
+            provider, _ = _agent_api_configuration()
+            mode = provider.title() if provider else "Local SymPy"
         st.session_state["ai_chat"].append(
             {
                 "role": "assistant",
