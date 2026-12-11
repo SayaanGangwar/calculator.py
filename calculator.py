@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import secrets
 import statistics
 import sys
 import time
@@ -391,7 +392,11 @@ problem. Return only a valid JSON object with exactly these fields:
 The choices must be distinct and exactly labels A, B, C, D in that order.
 correct_index is zero-based from 0 to 3. Use no Markdown fences or prose outside
 the JSON object. Keep all explanatory English outside LaTeX delimiters. Use
-display equations with each $$ delimiter on its own line."""
+display equations with each $$ delimiter on its own line.
+Do NOT repeat or merely rephrase any of these previously asked questions. Create a
+brand-new problem using different numbers, functions, intervals, or scenarios while
+testing the same underlying math concept. Use the supplied variation seed to vary
+the problem format and values."""
 
 AGENT_FUNCTION_NAMES = {
     "sqrt", "cbrt", "root", "abs", "Abs", "sin", "cos", "tan", "asin",
@@ -939,6 +944,8 @@ def _request_agent_completion(
     conversation,
     system_instruction=AI_AGENT_SYSTEM_PROMPT,
     response_mime_type=None,
+    temperature=0.1,
+    seed=None,
 ):
     if provider == "gemini":
         if sys.platform == "emscripten":
@@ -953,10 +960,12 @@ def _request_agent_completion(
                     }
                     for message in conversation
                 ],
-                "generationConfig": {"temperature": 0.1},
+                "generationConfig": {"temperature": temperature},
             }
             if response_mime_type:
                 body["generationConfig"]["responseMimeType"] = response_mime_type
+            if seed is not None:
+                body["generationConfig"]["seed"] = seed
             request = Request(
                 "https://generativelanguage.googleapis.com/v1beta/"
                 "models/gemini-3.5-flash-lite:generateContent",
@@ -1027,9 +1036,10 @@ def _request_agent_completion(
                         contents=contents,
                         config=types.GenerateContentConfig(
                             system_instruction=system_instruction,
-                            temperature=0.1,
+                            temperature=temperature,
                             automatic_continuation=False,
                             response_mime_type=response_mime_type,
+                            seed=seed,
                         ),
                     )
                     for chunk in response_stream:
@@ -1095,7 +1105,17 @@ def _request_agent_completion(
         raise RuntimeError("The OpenAI API response did not contain a message.") from exc
 
 
-def _parse_practice_problem(response_text):
+class _RepeatedPracticeQuestionError(ValueError):
+    pass
+
+
+def _normalize_practice_question(question):
+    normalized = question.casefold().replace("$", "").replace("{", "").replace("}", "")
+    normalized = re.sub(r"\\(?:\[|\]|\(|\))", "", normalized)
+    return re.sub(r"\s+", "", normalized).strip(".,?!")
+
+
+def _parse_practice_problem(response_text, previous_questions=()):
     candidate = response_text.strip()
     fenced_response = re.fullmatch(
         r"```(?:json)?\s*(.*?)\s*```",
@@ -1126,6 +1146,14 @@ def _parse_practice_problem(response_text):
         if not isinstance(value, str) or not value.strip() or len(value) > maximum_length:
             raise ValueError(f"Gemini returned an invalid {field}.")
         problem[field] = _redact_agent_secrets(value.strip())
+    normalized_question = _normalize_practice_question(problem["question"])
+    if normalized_question in {
+        _normalize_practice_question(previous)
+        for previous in previous_questions
+    }:
+        raise _RepeatedPracticeQuestionError(
+            "Gemini repeated a previous practice question."
+        )
 
     choices = problem.get("choices")
     labels = ("A", "B", "C", "D")
@@ -1157,30 +1185,65 @@ def _parse_practice_problem(response_text):
     return problem
 
 
-def _generate_practice_problem(original_question, verified_expression):
+def _generate_practice_problem(
+    original_question,
+    verified_expression,
+    practice_history,
+):
     provider, api_key = _agent_api_configuration()
     if provider != "gemini" or not api_key:
         raise RuntimeError("A Gemini API key is required to generate practice questions.")
     _check_agent_rate_limit()
-    context = json.dumps(
-        {
-            "original_problem": _redact_agent_secrets(original_question),
-            "verified_expression": _redact_agent_secrets(verified_expression),
-        },
-        ensure_ascii=False,
-    )
-    completion = _request_agent_completion(
-        "gemini",
-        api_key,
-        [{"role": "user", "content": context}],
-        system_instruction=PRACTICE_GENERATION_SYSTEM_PROMPT,
-        response_mime_type="application/json",
-    )
-    return _parse_practice_problem("".join(completion))
+    repeated_question_error = None
+    for _ in range(3):
+        variation_seed = secrets.randbelow(2**31)
+        context = json.dumps(
+            {
+                "original_problem": _redact_agent_secrets(original_question),
+                "verified_expression": _redact_agent_secrets(verified_expression),
+                "previous_practice_questions": [
+                    _redact_agent_secrets(question)
+                    for question in practice_history
+                ],
+                "variation_seed": variation_seed,
+            },
+            ensure_ascii=False,
+        )
+        completion = _request_agent_completion(
+            "gemini",
+            api_key,
+            [{"role": "user", "content": context}],
+            system_instruction=PRACTICE_GENERATION_SYSTEM_PROMPT,
+            response_mime_type="application/json",
+            temperature=0.9,
+            seed=variation_seed,
+        )
+        try:
+            return _parse_practice_problem(
+                "".join(completion),
+                previous_questions=practice_history,
+            )
+        except _RepeatedPracticeQuestionError as exc:
+            repeated_question_error = exc
+    if repeated_question_error is None:
+        raise RuntimeError("Gemini did not generate a practice question.")
+    raise repeated_question_error
 
 
 def _store_practice_problem(message_index, original_question, verified_expression):
-    practice = _generate_practice_problem(original_question, verified_expression)
+    history_topic = "\n".join(
+        re.sub(r"\s+", " ", _redact_agent_secrets(value)).strip().casefold()
+        for value in (original_question, verified_expression)
+    )
+    if st.session_state.get("practice_history_topic") != history_topic:
+        st.session_state["practice_history"] = []
+        st.session_state["practice_history_topic"] = history_topic
+    practice_history = st.session_state.setdefault("practice_history", [])
+    practice = _generate_practice_problem(
+        original_question,
+        verified_expression,
+        practice_history,
+    )
     practice_store = st.session_state.setdefault("ai_practice_problems", {})
     practice_store[str(message_index)] = {
         **practice,
@@ -1188,6 +1251,7 @@ def _store_practice_problem(message_index, original_question, verified_expressio
         "verified_expression": verified_expression,
         "submitted": False,
     }
+    practice_history.append(practice["question"])
 
 
 def _initialize_practice_scoreboard():
