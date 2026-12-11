@@ -1188,60 +1188,164 @@ def _store_practice_problem(message_index, original_question, verified_expressio
         "verified_expression": verified_expression,
         "submitted": False,
     }
-    st.session_state.pop(f"ai_practice_choice_{message_index}", None)
 
 
-def _render_practice_card(message_index):
+def _initialize_practice_scoreboard():
+    defaults = {
+        "practice_score": 0,
+        "practice_streak": 0,
+        "practice_best_streak": 0,
+        "practice_multiplier": 1,
+    }
+    for key, default in defaults.items():
+        st.session_state.setdefault(key, default)
+
+
+def _practice_multiplier_for_streak(streak):
+    if streak >= 6:
+        return 5
+    if streak >= 4:
+        return 3
+    if streak >= 2:
+        return 2
+    return 1
+
+
+def _submit_practice_answer(message_index, selected_index):
+    _initialize_practice_scoreboard()
+    practice_store = st.session_state.setdefault("ai_practice_problems", {})
+    key = str(message_index)
+    practice = practice_store.get(key)
+    if not practice or practice.get("submitted"):
+        return
+    if not 0 <= selected_index < len(practice["choices"]):
+        raise ValueError("Selected practice answer is outside the available choices.")
+
+    correct = selected_index == practice["correct_index"]
+    awarded_points = 0
+    if correct:
+        streak = st.session_state["practice_streak"] + 1
+        multiplier = _practice_multiplier_for_streak(streak)
+        awarded_points = 100 * multiplier
+        st.session_state["practice_streak"] = streak
+        st.session_state["practice_best_streak"] = max(
+            st.session_state["practice_best_streak"],
+            streak,
+        )
+        st.session_state["practice_multiplier"] = multiplier
+        st.session_state["practice_score"] += awarded_points
+    else:
+        streak = 0
+        multiplier = 1
+        st.session_state["practice_streak"] = streak
+        st.session_state["practice_multiplier"] = multiplier
+
+    practice_store[key] = {
+        **practice,
+        "submitted": True,
+        "selected_index": selected_index,
+        "was_correct": correct,
+        "awarded_points": awarded_points,
+        "applied_multiplier": multiplier,
+        "streak_after_answer": streak,
+        "celebration_pending": correct and streak % 3 == 0,
+    }
+
+
+def _next_practice_problem(message_index):
     practice_store = st.session_state.setdefault("ai_practice_problems", {})
     practice = practice_store.get(str(message_index))
     if not practice:
         return
+    try:
+        _store_practice_problem(
+            message_index,
+            practice["original_question"],
+            practice["verified_expression"],
+        )
+        st.session_state.pop(f"_ai_practice_error_{message_index}", None)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        st.session_state[f"_ai_practice_error_{message_index}"] = (
+            _redact_agent_secrets(exc)
+        )
+
+
+def _render_practice_card(message_index):
+    _initialize_practice_scoreboard()
+    practice_store = st.session_state.setdefault("ai_practice_problems", {})
+    practice = practice_store.get(str(message_index))
+    if not practice:
+        return
+    if practice.get("submitted") and "was_correct" not in practice:
+        practice = {**practice, "submitted": False}
+        practice_store[str(message_index)] = practice
 
     with st.container(border=True):
-        if st.button(
-            "🔄 Generate Another",
-            key=f"ai_practice_another_{message_index}",
-        ):
-            try:
-                with st.spinner("Generating another similar problem..."):
-                    _store_practice_problem(
-                        message_index,
-                        practice["original_question"],
-                        practice["verified_expression"],
-                    )
-                practice = practice_store[str(message_index)]
-            except (RuntimeError, TypeError, ValueError) as exc:
-                st.error(_redact_agent_secrets(exc))
+        hud = st.columns(3)
+        with hud[0]:
+            st.markdown(f"🏆 **Points:** {st.session_state['practice_score']}")
+        with hud[1]:
+            st.markdown(f"🔥 **Streak:** {st.session_state['practice_streak']}")
+            if st.session_state["practice_streak"] >= 2:
+                st.caption(
+                    f"{st.session_state['practice_multiplier']}x Multiplier!"
+                )
+        with hud[2]:
+            st.markdown(
+                f"⭐ **Best Streak:** {st.session_state['practice_best_streak']}"
+            )
+
+        generation_error = st.session_state.pop(
+            f"_ai_practice_error_{message_index}",
+            None,
+        )
+        if generation_error:
+            st.error(generation_error)
 
         st.markdown(_sanitize_agent_markdown(practice["question"]))
         with st.expander("💡 Need a hint?"):
             st.markdown(_sanitize_agent_markdown(practice["hint"]))
 
-        choice_labels = [
-            f"{choice['label']}. {choice['text']}"
-            for choice in practice["choices"]
-        ]
-        selected_choice = st.radio(
-            "Choose an answer",
-            choice_labels,
-            key=f"ai_practice_choice_{message_index}",
-            disabled=practice["submitted"],
-        )
-        if st.button(
-            "Check Answer",
-            key=f"ai_practice_check_{message_index}",
-            disabled=practice["submitted"],
-        ):
-            practice = {**practice, "submitted": True}
-            practice_store[str(message_index)] = practice
+        if not practice["submitted"]:
+            icons = ("🔺", "🔷", "🟡", "🟩")
+            answer_columns = st.columns(2)
+            for option_index, (icon, choice) in enumerate(
+                zip(icons, practice["choices"])
+            ):
+                with answer_columns[option_index % 2]:
+                    st.button(
+                        f"{icon} {choice['label']}: {choice['text']}",
+                        key=f"ai_practice_answer_{message_index}_{option_index}",
+                        use_container_width=True,
+                        on_click=_submit_practice_answer,
+                        args=(message_index, option_index),
+                    )
 
+        practice = practice_store[str(message_index)]
         if practice["submitted"]:
-            selected_index = choice_labels.index(selected_choice)
-            if selected_index == practice["correct_index"]:
-                st.success("Correct!")
+            if practice["was_correct"]:
+                st.success(
+                    f"**🎉 CORRECT! +{practice['awarded_points']} pts "
+                    f"(🔥 {practice['streak_after_answer']} Streak!)**"
+                )
+                if practice.get("celebration_pending"):
+                    st.balloons()
+                    practice = {**practice, "celebration_pending": False}
+                    practice_store[str(message_index)] = practice
             else:
-                correct_label = practice["choices"][practice["correct_index"]]["label"]
-                st.error(f"Not quite. The correct answer is {correct_label}.")
+                correct_choice = practice["choices"][practice["correct_index"]]
+                st.error(
+                    f"**💥 Streak Lost! Correct answer was "
+                    f"{correct_choice['label']}: {correct_choice['text']}**"
+                )
+            st.button(
+                "⚡ Next Question",
+                key=f"ai_practice_next_{message_index}",
+                type="primary",
+                use_container_width=True,
+                on_click=_next_practice_problem,
+                args=(message_index,),
+            )
             st.markdown(_sanitize_agent_markdown(practice["explanation"]))
 
 
