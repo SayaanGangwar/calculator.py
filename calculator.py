@@ -372,6 +372,27 @@ equation (for example 2*x + 5 = 15), not a guessed solution. Ask a concise follo
 question without a tag if essential information is missing. Use earlier turns to
 resolve follow-up references, but do not claim SymPy verified anything yourself."""
 
+PRACTICE_GENERATION_SYSTEM_PROMPT = """Generate one brand-new multiple-choice math
+practice problem that tests the same mathematical concept and difficulty as the
+provided solved problem. Change the values and wording; do not copy the original
+problem. Return only a valid JSON object with exactly these fields:
+{
+  "question": "Problem statement with clean LaTeX",
+  "choices": [
+    {"label": "A", "text": "First option"},
+    {"label": "B", "text": "Second option"},
+    {"label": "C", "text": "Third option"},
+    {"label": "D", "text": "Fourth option"}
+  ],
+  "correct_index": 0,
+  "hint": "One concise sentence that helps without giving away the answer.",
+  "explanation": "A full step-by-step solution with clean LaTeX."
+}
+The choices must be distinct and exactly labels A, B, C, D in that order.
+correct_index is zero-based from 0 to 3. Use no Markdown fences or prose outside
+the JSON object. Keep all explanatory English outside LaTeX delimiters. Use
+display equations with each $$ delimiter on its own line."""
+
 AGENT_FUNCTION_NAMES = {
     "sqrt", "cbrt", "root", "abs", "Abs", "sin", "cos", "tan", "asin",
     "acos", "atan", "sinh", "cosh", "tanh", "log", "ln", "exp", "factorial",
@@ -912,12 +933,18 @@ def explain_any_math_locally(raw_text: str) -> str:
         f"**Answer:** `{num_val}`"
     )
 
-def _request_agent_completion(provider: str, api_key: str, conversation):
+def _request_agent_completion(
+    provider: str,
+    api_key: str,
+    conversation,
+    system_instruction=AI_AGENT_SYSTEM_PROMPT,
+    response_mime_type=None,
+):
     if provider == "gemini":
         if sys.platform == "emscripten":
             body = {
                 "systemInstruction": {
-                    "parts": [{"text": AI_AGENT_SYSTEM_PROMPT}],
+                    "parts": [{"text": system_instruction}],
                 },
                 "contents": [
                     {
@@ -928,6 +955,8 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                 ],
                 "generationConfig": {"temperature": 0.1},
             }
+            if response_mime_type:
+                body["generationConfig"]["responseMimeType"] = response_mime_type
             request = Request(
                 "https://generativelanguage.googleapis.com/v1beta/"
                 "models/gemini-3.5-flash-lite:generateContent",
@@ -997,9 +1026,10 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                         model="gemini-3.5-flash-lite",
                         contents=contents,
                         config=types.GenerateContentConfig(
-                            system_instruction=AI_AGENT_SYSTEM_PROMPT,
+                            system_instruction=system_instruction,
                             temperature=0.1,
                             automatic_continuation=False,
+                            response_mime_type=response_mime_type,
                         ),
                     )
                     for chunk in response_stream:
@@ -1021,7 +1051,7 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
     body = {
         "model": "gpt-4o-mini",
         "messages": [
-            {"role": "system", "content": AI_AGENT_SYSTEM_PROMPT},
+            {"role": "system", "content": system_instruction},
             *[
                 {
                     "role": "assistant" if message["role"] == "assistant" else "user",
@@ -1063,6 +1093,202 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
         return payload["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("The OpenAI API response did not contain a message.") from exc
+
+
+def _parse_practice_problem(response_text):
+    candidate = response_text.strip()
+    fenced_response = re.fullmatch(
+        r"```(?:json)?\s*(.*?)\s*```",
+        candidate,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if fenced_response:
+        candidate = fenced_response.group(1)
+    if len(candidate) > 16_000:
+        raise ValueError("The generated practice problem is too large.")
+    try:
+        problem = json.loads(candidate)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Gemini returned invalid practice-question JSON.") from exc
+    expected_fields = {
+        "question", "choices", "correct_index", "hint", "explanation",
+    }
+    if not isinstance(problem, dict) or set(problem) != expected_fields:
+        raise ValueError("Gemini returned an incomplete practice problem.")
+
+    text_limits = {
+        "question": 2_000,
+        "hint": 500,
+        "explanation": 8_000,
+    }
+    for field, maximum_length in text_limits.items():
+        value = problem.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum_length:
+            raise ValueError(f"Gemini returned an invalid {field}.")
+        problem[field] = _redact_agent_secrets(value.strip())
+
+    choices = problem.get("choices")
+    labels = ("A", "B", "C", "D")
+    if not isinstance(choices, list) or len(choices) != len(labels):
+        raise ValueError("Gemini must return exactly four answer choices.")
+    choice_texts = []
+    for expected_label, choice in zip(labels, choices):
+        if (
+            not isinstance(choice, dict)
+            or set(choice) != {"label", "text"}
+            or choice.get("label") != expected_label
+            or not isinstance(choice.get("text"), str)
+            or not choice["text"].strip()
+            or len(choice["text"]) > 500
+        ):
+            raise ValueError("Gemini returned invalid multiple-choice options.")
+        choice["text"] = _redact_agent_secrets(choice["text"].strip())
+        choice_texts.append(re.sub(r"\s+", " ", choice["text"]).casefold())
+    if len(set(choice_texts)) != len(labels):
+        raise ValueError("Gemini's answer choices must be distinct.")
+
+    correct_index = problem.get("correct_index")
+    if (
+        isinstance(correct_index, bool)
+        or not isinstance(correct_index, int)
+        or not 0 <= correct_index < len(labels)
+    ):
+        raise ValueError("Gemini returned an invalid correct answer index.")
+    return problem
+
+
+def _generate_practice_problem(original_question, verified_expression):
+    provider, api_key = _agent_api_configuration()
+    if provider != "gemini" or not api_key:
+        raise RuntimeError("A Gemini API key is required to generate practice questions.")
+    _check_agent_rate_limit()
+    context = json.dumps(
+        {
+            "original_problem": _redact_agent_secrets(original_question),
+            "verified_expression": _redact_agent_secrets(verified_expression),
+        },
+        ensure_ascii=False,
+    )
+    completion = _request_agent_completion(
+        "gemini",
+        api_key,
+        [{"role": "user", "content": context}],
+        system_instruction=PRACTICE_GENERATION_SYSTEM_PROMPT,
+        response_mime_type="application/json",
+    )
+    return _parse_practice_problem("".join(completion))
+
+
+def _store_practice_problem(message_index, original_question, verified_expression):
+    practice = _generate_practice_problem(original_question, verified_expression)
+    practice_store = st.session_state.setdefault("ai_practice_problems", {})
+    practice_store[str(message_index)] = {
+        **practice,
+        "original_question": original_question,
+        "verified_expression": verified_expression,
+        "submitted": False,
+    }
+    st.session_state.pop(f"ai_practice_choice_{message_index}", None)
+
+
+def _render_practice_card(message_index):
+    practice_store = st.session_state.setdefault("ai_practice_problems", {})
+    practice = practice_store.get(str(message_index))
+    if not practice:
+        return
+
+    with st.container(border=True):
+        if st.button(
+            "🔄 Generate Another",
+            key=f"ai_practice_another_{message_index}",
+        ):
+            try:
+                with st.spinner("Generating another similar problem..."):
+                    _store_practice_problem(
+                        message_index,
+                        practice["original_question"],
+                        practice["verified_expression"],
+                    )
+                practice = practice_store[str(message_index)]
+            except (RuntimeError, TypeError, ValueError) as exc:
+                st.error(_redact_agent_secrets(exc))
+
+        st.markdown(_sanitize_agent_markdown(practice["question"]))
+        with st.expander("💡 Need a hint?"):
+            st.markdown(_sanitize_agent_markdown(practice["hint"]))
+
+        choice_labels = [
+            f"{choice['label']}. {choice['text']}"
+            for choice in practice["choices"]
+        ]
+        selected_choice = st.radio(
+            "Choose an answer",
+            choice_labels,
+            key=f"ai_practice_choice_{message_index}",
+            disabled=practice["submitted"],
+        )
+        if st.button(
+            "Check Answer",
+            key=f"ai_practice_check_{message_index}",
+            disabled=practice["submitted"],
+        ):
+            practice = {**practice, "submitted": True}
+            practice_store[str(message_index)] = practice
+
+        if practice["submitted"]:
+            selected_index = choice_labels.index(selected_choice)
+            if selected_index == practice["correct_index"]:
+                st.success("Correct!")
+            else:
+                correct_label = practice["choices"][practice["correct_index"]]["label"]
+                st.error(f"Not quite. The correct answer is {correct_label}.")
+            st.markdown(_sanitize_agent_markdown(practice["explanation"]))
+
+
+def _render_agent_message_controls(message_index, message, conversation):
+    if message.get("send_expression"):
+        st.button(
+            "Send to Grapher / Solver",
+            key=f"ai_send_expression_{message_index}",
+            on_click=_send_agent_expression,
+            args=(message["send_expression"], message["target"]),
+        )
+    if (
+        message["role"] != "assistant"
+        or not str(message.get("mode", "")).casefold().startswith("gemini")
+        or not message.get("send_expression")
+    ):
+        return
+
+    if st.button(
+        "🎯 Practice a Similar Problem",
+        key=f"ai_practice_generate_{message_index}",
+    ):
+        previous_question = message.get("original_question")
+        if not previous_question:
+            previous_question = next(
+                (
+                    earlier["content"]
+                    for earlier in reversed(conversation[:message_index])
+                    if earlier["role"] == "user"
+                ),
+                "",
+            )
+        try:
+            with st.spinner("Generating a similar practice problem..."):
+                _store_practice_problem(
+                    message_index,
+                    previous_question,
+                    message["send_expression"],
+                )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            st.error(_redact_agent_secrets(exc))
+
+    practice_record = st.session_state.get(
+        "ai_practice_problems", {}
+    ).get(str(message_index))
+    if practice_record:
+        _render_practice_card(message_index)
 
 
 def _agent_visible_response_chunks(chunks, raw_chunks):
@@ -1912,6 +2138,8 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
     if not api_key:
         answer, target, send_expression = _local_agent_response(prompt, conversation)
         return answer, target, send_expression, "Local SymPy"
+    if provider is None:
+        raise RuntimeError("The configured AI provider is unavailable.")
 
     _check_agent_rate_limit()
     completion = _request_agent_completion(provider, api_key, conversation)
@@ -2001,13 +2229,7 @@ def render_ai_math_agent():
             _render_agent_message(
                 _redact_agent_secrets(message["content"])
             )
-            if message.get("send_expression"):
-                st.button(
-                    "Send to Grapher / Solver",
-                    key=f"ai_send_expression_{index}",
-                    on_click=_send_agent_expression,
-                    args=(message["send_expression"], message["target"]),
-                )
+            _render_agent_message_controls(index, message, conversation)
     prompt = st.chat_input("Ask a math question or follow up...", key="ai_chat_input")
     if not prompt:
         return
@@ -2037,6 +2259,7 @@ def render_ai_math_agent():
             {
                 "role": "assistant",
                 "content": answer,
+                "original_question": prompt,
                 "send_expression": send_expression,
                 "target": target,
                 "graph_expression": (
@@ -2046,14 +2269,12 @@ def render_ai_math_agent():
             }
         )
         _render_agent_message(answer)
+        _render_agent_message_controls(
+            len(conversation) - 1,
+            conversation[-1],
+            conversation,
+        )
         st.caption(f"Answered with {mode}.")
-        if send_expression:
-            st.button(
-                "Send to Grapher / Solver",
-                key=f"ai_send_expression_{len(conversation) - 1}",
-                on_click=_send_agent_expression,
-                args=(send_expression, target),
-            )
 
 
 def _parse_homework_attempt(text: str):
