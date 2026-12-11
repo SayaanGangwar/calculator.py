@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.colors import is_color_like
+from matplotlib.patches import Polygon
 import streamlit as st
 import sympy as sp
 import pytesseract
@@ -325,11 +327,29 @@ with $$ opening and closing delimiters each on separate lines and blank lines be
 after. Show each substitution and simplification in its own equation. Keep all English
 prose outside math delimiters; never put a sentence inside $ or $$.
 **Part 2: Strategy & Visual Sketch**: Directly below the walkthrough, give exactly two
-concise game-plan bullets, then a clean ASCII or Unicode diagram, number line, function
-sketch, area picture, or flow diagram inside a fenced ```text code block. Make the sketch
-specific to the problem and label important values (for example, show the open and closed
-points for a jump discontinuity at x = 1). Use these sections for conceptual and
-proof-based answers too whenever you provide an explanation.
+concise game-plan bullets, then include an optional <plot_spec> tag containing exactly
+one JSON object for a meaningful 2D visual. Do not draw ASCII diagrams or use fenced
+code blocks. Include the plot spec whenever the problem has a useful graph, number line,
+area, shape, vector, intercept, vertex, or discontinuity; omit the tag only when no
+meaningful visual applies. Use these sections for conceptual and proof-based answers too
+whenever you provide an explanation.
+
+The plot spec supports these optional fields:
+{"title": "short title", "x_label": "x", "y_label": "y", "grid": true,
+ "curves": [{"expr": "x**2", "x_min": -5, "x_max": 5, "label": "y = x^2",
+             "color": "#62c6f2", "style": "solid"}],
+ "points": [{"x": 1, "y": 2, "label": "open endpoint", "filled": false}],
+ "polygons": [{"vertices": [[0, 0], [2, 0], [1, 2]], "label": "triangle",
+               "color": "#62c6f2", "alpha": 0.25}],
+ "annotations": [{"x": 1, "y": 2, "text": "vertex", "kind": "label"},
+                 {"x": 0, "y": 0, "dx": 2, "dy": 1,
+                  "text": "vector", "kind": "arrow"}]}
+Use only a single variable x and ordinary arithmetic plus supported elementary
+functions (sin, cos, tan, log, exp, sqrt, abs). Supply numeric curve bounds. Points
+with filled=false must appear as open circles; filled=true as closed circles. Polygons
+must use numeric [x, y] vertices. Annotations can label a point or draw a vector arrow.
+Curve style is one of solid, dashed, dashdot, or dotted. The application validates every
+field and evaluates expressions safely.
 
 Show the actual arithmetic and algebra using the exact numbers from the user's problem;
 explain each operation in plain language instead of saying to solve with a tool. For
@@ -1157,6 +1177,423 @@ def _sanitize_agent_markdown(text: str) -> str:
     return "".join(sanitized_segments).strip()
 
 
+def _plot_number(value, field_name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field_name} must be a number.")
+    number = float(value)
+    if not math.isfinite(number) or abs(number) > 10_000:
+        raise ValueError(f"{field_name} is outside the supported plotting range.")
+    return number
+
+
+def _parse_strategy_curve(expression_text):
+    if not isinstance(expression_text, str) or len(expression_text) > 160:
+        raise ValueError("Curve expression is invalid.")
+    expression_text = _normalize_agent_expression(expression_text)
+    try:
+        tree = ast.parse(expression_text, mode="eval")
+    except SyntaxError as exc:
+        raise ValueError("Curve expression is invalid.") from exc
+
+    allowed_nodes = (
+        ast.Expression, ast.Constant, ast.Name, ast.Load, ast.BinOp,
+        ast.UnaryOp, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
+        ast.UAdd, ast.USub, ast.Call,
+    )
+    allowed_functions = {
+        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh",
+        "tanh", "log", "ln", "exp", "sqrt", "cbrt", "abs", "Abs",
+        "floor", "ceiling",
+    }
+    allowed_names = allowed_functions | {"x", "pi", "e", "E"}
+    nodes = list(ast.walk(tree))
+    if len(nodes) > 80:
+        raise ValueError("Curve expression is too complex.")
+    for node in nodes:
+        if not isinstance(node, allowed_nodes):
+            raise ValueError("Curve expression uses unsupported syntax.")
+        if isinstance(node, ast.Name) and node.id not in allowed_names:
+            raise ValueError("Curve expression uses an unsupported name.")
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(
+                node.value, (int, float)
+            ):
+                raise ValueError("Curve expression must contain only math.")
+            if abs(node.value) > 1_000_000:
+                raise ValueError("Curve expression contains an oversized number.")
+        if isinstance(node, ast.Call) and (
+            not isinstance(node.func, ast.Name)
+            or node.func.id not in allowed_functions
+            or node.keywords
+        ):
+            raise ValueError("Curve expression calls an unsupported function.")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            exponent = node.right
+            if isinstance(exponent, ast.UnaryOp) and isinstance(
+                exponent.op, ast.USub
+            ):
+                exponent = exponent.operand
+                exponent_value = (
+                    -exponent.value if isinstance(exponent, ast.Constant) else None
+                )
+            else:
+                exponent_value = (
+                    exponent.value if isinstance(exponent, ast.Constant) else None
+                )
+            if exponent_value is not None and abs(exponent_value) > 12:
+                raise ValueError("Curve exponent is outside the supported range.")
+            if exponent_value is None and not (
+                isinstance(node.right, ast.Name) and node.right.id == "x"
+            ):
+                raise ValueError("Curve exponent must be a small number or x.")
+
+    expression = clean_and_parse(expression_text)
+    if not isinstance(expression, sp.Expr) or expression.free_symbols - {x}:
+        raise ValueError("Curve expression must be a function of x.")
+    return expression
+
+
+def render_strategy_plot(plot_spec):
+    """Validate and render a model-provided 2D plot specification."""
+    if not isinstance(plot_spec, dict):
+        st.warning("The visual could not be rendered because its specification was invalid.")
+        return
+
+    fig = None
+    try:
+        curves = plot_spec.get("curves", [])
+        points = plot_spec.get("points", [])
+        polygons = plot_spec.get("polygons", [])
+        annotations = plot_spec.get("annotations", [])
+        if not all(isinstance(items, list) for items in (
+            curves, points, polygons, annotations
+        )):
+            raise ValueError("Plot components must be lists.")
+        if (
+            len(curves) > 8
+            or len(points) > 30
+            or len(polygons) > 12
+            or len(annotations) > 20
+        ):
+            raise ValueError("Plot specification contains too many components.")
+
+        curve_data = []
+        x_bounds = []
+        for curve in curves:
+            if not isinstance(curve, dict):
+                raise ValueError("Curve specification must be an object.")
+            expression = _parse_strategy_curve(curve.get("expr"))
+            x_min = _plot_number(curve.get("x_min"), "x_min")
+            x_max = _plot_number(curve.get("x_max"), "x_max")
+            if x_max <= x_min:
+                raise ValueError("Curve bounds must be increasing.")
+            color = curve.get("color", "#62c6f2")
+            if not isinstance(color, str) or not is_color_like(color):
+                color = "#62c6f2"
+            style = curve.get("style", "solid")
+            styles = {
+                "solid": "-",
+                "dashed": "--",
+                "dashdot": "-.",
+                "dotted": ":",
+            }
+            if style not in styles:
+                style = "solid"
+            label = str(curve.get("label", ""))[:80].replace("$", "")
+            curve_data.append(
+                (expression, x_min, x_max, label, color, styles[style])
+            )
+            x_bounds.extend((x_min, x_max))
+
+        point_data = []
+        for point in points:
+            if not isinstance(point, dict) or not isinstance(
+                point.get("filled"), bool
+            ):
+                raise ValueError("Each point needs numeric coordinates and a filled flag.")
+            point_data.append(
+                (
+                    _plot_number(point.get("x"), "point x"),
+                    _plot_number(point.get("y"), "point y"),
+                    str(point.get("label", ""))[:80].replace("$", ""),
+                    point["filled"],
+                )
+            )
+
+        polygon_data = []
+        for polygon in polygons:
+            if not isinstance(polygon, dict):
+                raise ValueError("Polygon specification must be an object.")
+            vertices = polygon.get("vertices")
+            if not isinstance(vertices, list) or not 3 <= len(vertices) <= 30:
+                raise ValueError("A polygon needs between 3 and 30 vertices.")
+            parsed_vertices = [
+                (_plot_number(vertex[0], "vertex x"), _plot_number(vertex[1], "vertex y"))
+                for vertex in vertices
+                if isinstance(vertex, list) and len(vertex) == 2
+            ]
+            if len(parsed_vertices) != len(vertices):
+                raise ValueError("Each polygon vertex must be an [x, y] pair.")
+            color = polygon.get("color", "#62c6f2")
+            if not isinstance(color, str) or not is_color_like(color):
+                color = "#62c6f2"
+            alpha = _plot_number(polygon.get("alpha", 0.25), "polygon alpha")
+            if not 0 <= alpha <= 0.8:
+                raise ValueError("Polygon alpha must be between 0 and 0.8.")
+            polygon_data.append(
+                (
+                    parsed_vertices,
+                    str(polygon.get("label", ""))[:80].replace("$", ""),
+                    color,
+                    alpha,
+                )
+            )
+
+        annotation_data = []
+        for annotation in annotations:
+            if not isinstance(annotation, dict):
+                raise ValueError("Annotation specification must be an object.")
+            kind = annotation.get("kind", "label")
+            if kind not in {"label", "arrow"}:
+                raise ValueError("Annotation kind must be label or arrow.")
+            annotation_data.append(
+                (
+                    _plot_number(annotation.get("x"), "annotation x"),
+                    _plot_number(annotation.get("y"), "annotation y"),
+                    _plot_number(annotation.get("dx", 0), "annotation dx"),
+                    _plot_number(annotation.get("dy", 0), "annotation dy"),
+                    str(annotation.get("text", ""))[:100].replace("$", ""),
+                    kind,
+                )
+            )
+
+        fig, ax = plt.subplots(figsize=(8, 5), dpi=180)
+        background = "#071a2c"
+        foreground = "#d9f0ff"
+        axes_background = "#12304a"
+        fig.patch.set_facecolor(background)
+        ax.set_facecolor(axes_background)
+        ax.tick_params(colors=foreground, labelsize=9)
+        for spine in ax.spines.values():
+            spine.set_color("#7893a8")
+
+        y_values = []
+        for expression, x_min, x_max, label, color, style in curve_data:
+            x_values = np.linspace(x_min, x_max, 500)
+            function = sp.lambdify(x, expression, modules=["numpy"])
+            with np.errstate(all="ignore"):
+                y_values_for_curve = np.asarray(function(x_values))
+            if y_values_for_curve.ndim == 0:
+                y_values_for_curve = np.full_like(
+                    x_values, float(y_values_for_curve), dtype=float
+                )
+            if np.iscomplexobj(y_values_for_curve):
+                y_values_for_curve = np.where(
+                    np.abs(y_values_for_curve.imag) <= 1e-10,
+                    y_values_for_curve.real,
+                    np.nan,
+                )
+            y_values_for_curve = np.asarray(y_values_for_curve, dtype=float)
+            y_values_for_curve = np.where(
+                np.isfinite(y_values_for_curve)
+                & (np.abs(y_values_for_curve) <= 10_000),
+                y_values_for_curve,
+                np.nan,
+            )
+            y_values.extend(y_values_for_curve[np.isfinite(y_values_for_curve)])
+            ax.plot(
+                x_values,
+                y_values_for_curve,
+                label=label or None,
+                color=color,
+                linestyle=style,
+                linewidth=2.4,
+                zorder=3,
+            )
+
+        for vertices, label, color, alpha in polygon_data:
+            ax.add_patch(
+                Polygon(
+                    vertices,
+                    closed=True,
+                    facecolor=color,
+                    edgecolor=color,
+                    alpha=alpha,
+                    linewidth=1.6,
+                    zorder=2,
+                )
+            )
+            if label:
+                center_x = sum(vertex[0] for vertex in vertices) / len(vertices)
+                center_y = sum(vertex[1] for vertex in vertices) / len(vertices)
+                ax.annotate(label, (center_x, center_y), color=foreground, fontsize=9)
+            y_values.extend(vertex[1] for vertex in vertices)
+
+        for point_x, point_y, label, filled in point_data:
+            ax.scatter(
+                [point_x],
+                [point_y],
+                s=64,
+                marker="o",
+                facecolors="#62c6f2" if filled else axes_background,
+                edgecolors="#62c6f2",
+                linewidths=2,
+                zorder=5,
+            )
+            if label:
+                ax.annotate(
+                    label,
+                    (point_x, point_y),
+                    xytext=(7, 8),
+                    textcoords="offset points",
+                    color=foreground,
+                    fontsize=9,
+                )
+            y_values.append(point_y)
+
+        for anno_x, anno_y, dx, dy, text, kind in annotation_data:
+            y_values.extend((anno_y, anno_y + dy))
+            if kind == "arrow":
+                ax.annotate(
+                    "",
+                    xy=(anno_x + dx, anno_y + dy),
+                    xytext=(anno_x, anno_y),
+                    arrowprops={"arrowstyle": "-|>", "color": "#ffd166", "lw": 2},
+                    zorder=4,
+                )
+            if text:
+                ax.annotate(
+                    text,
+                    (anno_x + dx, anno_y + dy) if kind == "arrow" else (anno_x, anno_y),
+                    xytext=(6, 7),
+                    textcoords="offset points",
+                    color="#ffd166",
+                    fontsize=9,
+                )
+
+        all_x = x_bounds + [point[0] for point in point_data]
+        all_x.extend(vertex[0] for vertices, _, _, _ in polygon_data for vertex in vertices)
+        all_x.extend(
+            coordinate
+            for anno_x, _, dx, _, _, kind in annotation_data
+            for coordinate in (anno_x, anno_x + dx if kind == "arrow" else anno_x)
+        )
+        if not all_x:
+            all_x = [-5, 5]
+        x_min, x_max = min(all_x), max(all_x)
+        if x_min == x_max:
+            padding = max(abs(x_min) * 0.1, 1)
+            x_min, x_max = x_min - padding, x_max + padding
+        else:
+            padding = (x_max - x_min) * 0.04
+            x_min, x_max = x_min - padding, x_max + padding
+        ax.set_xlim(x_min, x_max)
+
+        if y_values:
+            y_min, y_max = min(y_values), max(y_values)
+            if y_min == y_max:
+                padding = max(abs(y_min) * 0.1, 1)
+            else:
+                padding = (y_max - y_min) * 0.08
+            ax.set_ylim(y_min - padding, y_max + padding)
+        else:
+            ax.set_ylim(-5, 5)
+
+        ax.axhline(0, color="#b6c8d6", linewidth=1, alpha=0.8, zorder=1)
+        ax.axvline(0, color="#b6c8d6", linewidth=1, alpha=0.8, zorder=1)
+        ax.grid(
+            plot_spec.get("grid", True) is not False,
+            color="#7893a8",
+            linestyle=":",
+            linewidth=0.7,
+            alpha=0.45,
+        )
+        ax.set_title(
+            str(plot_spec.get("title", "Strategy Visual"))[:100].replace("$", ""),
+            color=foreground,
+            fontsize=13,
+            pad=12,
+        )
+        ax.set_xlabel(
+            str(plot_spec.get("x_label", "x"))[:50].replace("$", ""),
+            color=foreground,
+        )
+        ax.set_ylabel(
+            str(plot_spec.get("y_label", "y"))[:50].replace("$", ""),
+            color=foreground,
+        )
+        if any(curve[3] for curve in curve_data):
+            legend = ax.legend(facecolor=axes_background, edgecolor="#7893a8")
+            for text in legend.get_texts():
+                text.set_color(foreground)
+        fig.tight_layout()
+        st.pyplot(fig)
+    except Exception:
+        st.warning("The visual could not be rendered because its specification was invalid.")
+    finally:
+        if fig is not None:
+            plt.close(fig)
+
+
+def _render_agent_message(content):
+    plot_spec = None
+    invalid_plot_spec = False
+    plot_match = re.search(
+        r"<plot_spec>\s*(.*?)\s*</plot_spec>",
+        content,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if plot_match:
+        plot_json = plot_match.group(1).strip()
+        try:
+            if len(plot_json) > 16_000:
+                raise ValueError("Plot specification is too large.")
+            plot_spec = json.loads(plot_json)
+            if not isinstance(plot_spec, dict):
+                raise ValueError("Plot specification must be an object.")
+        except (json.JSONDecodeError, ValueError):
+            invalid_plot_spec = True
+        content = re.sub(
+            r"\s*<plot_spec>.*?</plot_spec>\s*",
+            "\n\n",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
+    content = re.sub(r"```[^\n]*\n.*?```", "", content, flags=re.DOTALL)
+    content = _sanitize_agent_markdown(content)
+    strategy_heading = re.search(
+        r"(?im)^\s*\*{0,2}Part 2:\s*Strategy\s*&\s*Visual Sketch\*{0,2}\s*$",
+        content,
+    )
+    if strategy_heading:
+        lines = content[strategy_heading.end():].splitlines(keepends=True)
+        bullet_count = 0
+        split_at = None
+        offset = 0
+        for line in lines:
+            offset += len(line)
+            if re.match(r"\s*[-*]\s+", line):
+                bullet_count += 1
+                if bullet_count == 2:
+                    split_at = strategy_heading.end() + offset
+                    break
+        if split_at is not None:
+            st.markdown(content[:split_at])
+            if invalid_plot_spec:
+                st.warning("The visual could not be rendered because its specification was invalid.")
+            elif plot_spec is not None:
+                render_strategy_plot(plot_spec)
+            st.markdown(content[split_at:])
+            return
+
+    st.markdown(content)
+    if invalid_plot_spec:
+        st.warning("The visual could not be rendered because its specification was invalid.")
+    elif plot_spec is not None:
+        render_strategy_plot(plot_spec)
+
+
 def _translate_linear_word_problem(prompt: str):
     if not re.search(r"\b(?:number|unknown|x)\b", prompt, re.IGNORECASE):
         return None
@@ -1561,10 +1998,8 @@ def render_ai_math_agent():
     conversation = st.session_state.setdefault("ai_chat", [])
     for index, message in enumerate(conversation):
         with st.chat_message(message["role"]):
-            st.markdown(
-                _sanitize_agent_markdown(
-                    _redact_agent_secrets(message["content"])
-                )
+            _render_agent_message(
+                _redact_agent_secrets(message["content"])
             )
             if message.get("send_expression"):
                 st.button(
@@ -1610,7 +2045,7 @@ def render_ai_math_agent():
                 "mode": mode,
             }
         )
-        st.markdown(_sanitize_agent_markdown(answer))
+        _render_agent_message(answer)
         st.caption(f"Answered with {mode}.")
         if send_expression:
             st.button(
