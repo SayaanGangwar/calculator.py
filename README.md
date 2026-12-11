@@ -1,6 +1,6 @@
 # 🧮 Python Algebra & Graphing Calculator
 
-An interactive, web-based algebra and graphing calculator built with **Python**, **Streamlit**, **SymPy**, and **Matplotlib**. It supports exact fractions, square roots, algebraic simplification, equation solving, quadratic analysis, systems of equations, and live function plotting.
+This is a calculator with many modes, such as AI math agent, solver, grapher, 3D modeling, and more. This can be used for for any math. It supports exact fractions, square roots, algebraic simplification, equation solving, quadratic analysis, systems of equations, and live function plotting and a whole lot more. This was made by AI because I wanted to see how good it can do. I used Gemini for this project.
 
 ---
 
