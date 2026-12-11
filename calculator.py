@@ -318,9 +318,11 @@ def parse_homework_expression(text: str):
 
 
 AI_AGENT_SYSTEM_PROMPT = """You are OmniMath's math tutor. Interpret the user's natural-language
-math question, translate it into exact mathematics, and explain the solution in clear,
-numbered steps that a student can follow. Every math answer with an explanation MUST
-have exactly these two sections in this order:
+math question, translate it into exact mathematics, and give a clear, friendly human
+explanation in numbered steps that a student can follow. Use $ ... $ for inline math
+and put standalone equations in $$ ... $$ blocks, with each $$ delimiter on its own
+line. Keep English prose outside all math delimiters. Every math answer with an
+explanation MUST have exactly these two sections in this order:
 
 **Part 1: Step-by-Step Walkthrough**: Pair explanatory paragraphs with stacked,
 line-by-line display LaTeX equations. Put every display equation in its own $$ block,
@@ -1542,6 +1544,84 @@ def _sanitize_agent_markdown(text: str) -> str:
             return "\n\n" + "\n\n".join(formatted_lines) + "\n\n"
         return f"\n\n$$\n{body}\n$$\n\n"
 
+    def convert_display_delimiters(match) -> str:
+        body = match.group(1).strip()
+        return f"\n\n$$\n{body}\n$$\n\n" if body else ""
+
+    def remove_unmatched_inline_delimiter(paragraph: str) -> str:
+        delimiters = list(re.finditer(r"(?<!\$)\$(?!\$)", paragraph))
+        if len(delimiters) % 2 == 0:
+            return paragraph
+        stray = delimiters[-1]
+        return paragraph[:stray.start()] + paragraph[stray.end():]
+
+    equation_prefix = re.compile(
+        r"^(?:\\(?:lim|frac|sum|int)(?=[^A-Za-z]|$)|f_n\s*\(|f\s*\(\s*x\s*\)|"
+        r"\\begin\{cases\})"
+    )
+    function_prefix = re.compile(r"^f(?:_n)?\s*\([^)]*\)")
+    math_continuation = re.compile(
+        r"\s*(?:$|=|<|>|\\(?:approx|equiv|to|mapsto|sim|in|le|ge)\b|[+\-*/^])"
+    )
+
+    def wrap_standalone_equations(value: str) -> str:
+        lines = value.splitlines()
+        output = []
+        index = 0
+        in_display_math = False
+        while index < len(lines):
+            line = lines[index]
+            stripped = line.strip()
+            inline_math_line = re.fullmatch(r"\$([^$\n]+)\$", stripped)
+            equation_candidate = (
+                inline_math_line.group(1).strip()
+                if inline_math_line
+                else stripped
+            )
+            display_delimiter_count = line.count("$$")
+            if in_display_math:
+                output.append(line)
+                if display_delimiter_count % 2:
+                    in_display_math = False
+                index += 1
+                continue
+            if display_delimiter_count:
+                output.append(line)
+                if display_delimiter_count % 2:
+                    in_display_math = True
+                index += 1
+                continue
+
+            match = equation_prefix.match(equation_candidate)
+            if match and not contains_english_sentence(equation_candidate):
+                function_match = function_prefix.match(equation_candidate)
+                if (
+                    function_match
+                    and equation_candidate[function_match.end():]
+                    and not math_continuation.match(
+                        equation_candidate[function_match.end():]
+                    )
+                ):
+                    output.append(line)
+                    index += 1
+                    continue
+
+                equation = equation_candidate
+                if (
+                    equation_candidate.startswith(r"\begin{cases}")
+                    and r"\end{cases}" not in equation_candidate
+                ):
+                    cases = [equation_candidate]
+                    while r"\end{cases}" not in cases[-1] and index + 1 < len(lines):
+                        index += 1
+                        cases.append(lines[index].strip())
+                    equation = "\n".join(cases)
+                output.append(f"$$\n{equation}\n$$")
+            else:
+                output.append(line)
+            index += 1
+        return "\n".join(output)
+
     sanitized_segments = []
     for index, segment in enumerate(code_segments):
         if index % 2:
@@ -1549,10 +1629,32 @@ def _sanitize_agent_markdown(text: str) -> str:
             continue
 
         segment = re.sub(
+            r"\\\[(.*?)\\\]",
+            convert_display_delimiters,
+            segment,
+            flags=re.DOTALL,
+        )
+        segment = re.sub(
+            r"\\\((.*?)\\\)",
+            lambda match: f"${match.group(1).strip()}$",
+            segment,
+            flags=re.DOTALL,
+        )
+        segment = re.sub(
             r"(?<!\$)\$\$(.+?)(?<!\$)\$\$",
             format_display_math,
             segment,
             flags=re.DOTALL,
+        )
+        display_delimiters = list(re.finditer(r"(?<!\$)\$\$(?!\$)", segment))
+        if len(display_delimiters) % 2:
+            stray = display_delimiters[-1]
+            segment = segment[:stray.start()] + segment[stray.end():]
+
+        paragraphs = re.split(r"(\n[ \t]*\n)", segment)
+        segment = "".join(
+            remove_unmatched_inline_delimiter(part) if part_index % 2 == 0 else part
+            for part_index, part in enumerate(paragraphs)
         )
         segment = re.sub(
             r"(?<!\$)\$([^$\n]+)\$(?!\$)",
@@ -1563,8 +1665,7 @@ def _sanitize_agent_markdown(text: str) -> str:
             ),
             segment,
         )
-        if segment.count("$$") % 2:
-            segment = segment.replace("$$", "")
+        segment = wrap_standalone_equations(segment)
         segment = re.sub(r"[ \t]+\n", "\n", segment)
         segment = re.sub(r"\n{3,}", "\n\n", segment)
         sanitized_segments.append(segment)
