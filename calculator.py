@@ -316,17 +316,31 @@ def parse_homework_expression(text: str):
 
 AI_AGENT_SYSTEM_PROMPT = """You are OmniMath's math tutor. Interpret the user's natural-language
 math question, translate it into exact mathematics, and explain the solution in clear,
-numbered steps that a student can follow. Show the actual arithmetic and algebra using
-the exact numbers from the user's problem; explain each operation in plain language
-instead of saying to solve with a tool. For systems, show the equations, each
-elimination or substitution, the arithmetic used to find every variable, then
-substitute those values into the requested expression and simplify it before stating
-the answer. For example, show steps like "Add the equations: (x + y) + (x - y) =
-10 + 4 -> 2x = 14", "Divide both sides by 2: x = 14 / 2 = 7", "Plug x = 7 into
-x + y = 10: 7 + y = 10 -> y = 3", and "Substitute x = 7 and y = 3 into (xy)^2:
-(7 × 3)^2 = 21^2 = 441". Do not show raw LaTeX solution-set notation or refer to
-SymPy as the solver in the explanation. Use LaTeX delimited by $$...$$ for important
-equations. End every solvable math answer with exactly one <sympy>...</sympy> tag.
+numbered steps that a student can follow. Every math answer with an explanation MUST
+have exactly these two sections in this order:
+
+**Part 1: Step-by-Step Walkthrough**: Pair explanatory paragraphs with stacked,
+line-by-line display LaTeX equations. Put every display equation in its own $$ block,
+with $$ opening and closing delimiters each on separate lines and blank lines before and
+after. Show each substitution and simplification in its own equation. Keep all English
+prose outside math delimiters; never put a sentence inside $ or $$.
+**Part 2: Strategy & Visual Sketch**: Directly below the walkthrough, give exactly two
+concise game-plan bullets, then a clean ASCII or Unicode diagram, number line, function
+sketch, area picture, or flow diagram inside a fenced ```text code block. Make the sketch
+specific to the problem and label important values (for example, show the open and closed
+points for a jump discontinuity at x = 1). Use these sections for conceptual and
+proof-based answers too whenever you provide an explanation.
+
+Show the actual arithmetic and algebra using the exact numbers from the user's problem;
+explain each operation in plain language instead of saying to solve with a tool. For
+systems, show the equations, each elimination or substitution, the arithmetic used to
+find every variable, then substitute those values into the requested expression and
+simplify it before stating the answer. For example, show steps like "Add the equations:
+(x + y) + (x - y) = 10 + 4 -> 2x = 14", "Divide both sides by 2: x = 14 / 2 = 7",
+"Plug x = 7 into x + y = 10: 7 + y = 10 -> y = 3", and "Substitute x = 7 and y = 3
+into (xy)^2: (7 × 3)^2 = 21^2 = 441". Do not show raw LaTeX solution-set notation or
+refer to SymPy as the solver in the explanation. Use LaTeX for important equations.
+End every solvable math answer with exactly one <sympy>...</sympy> tag.
 For conceptual, proof-based, or other questions without a single computable algebraic
 or numerical expression, set sympy_expression to null and end with <sympy>null</sympy>
 (or use <sympy>NONE</sympy>); do not invent an expression. For solvable answers, the
@@ -776,6 +790,47 @@ def _agent_api_configuration():
         return st.session_state.get("ai_agent_provider", "gemini"), user_key
     return None, None
 
+
+def _redact_agent_secrets(value):
+    text = str(value)
+    secrets = {
+        secret
+        for secret in (
+            os.getenv("GEMINI_API_KEY"),
+            os.getenv("OPENAI_API_KEY"),
+            _clean_agent_api_key(st.session_state.get("ai_agent_api_key")),
+        )
+        if secret
+    }
+    for name in ("GEMINI_API_KEY", "OPENAI_API_KEY"):
+        try:
+            secret = _clean_agent_api_key(st.secrets.get(name))
+        except (FileNotFoundError, KeyError):
+            secret = None
+        if secret:
+            secrets.add(secret)
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
+def _check_agent_rate_limit():
+    now = time.monotonic()
+    request_count = st.session_state.get("_ai_request_count", 0)
+    if request_count >= 25:
+        raise RuntimeError(
+            "This session has reached its limit of 25 AI requests."
+        )
+    last_request = st.session_state.get("_ai_last_request")
+    if last_request is not None and now - last_request < 3:
+        wait_seconds = max(1, math.ceil(3 - (now - last_request)))
+        raise RuntimeError(
+            f"Please wait {wait_seconds} second(s) before another AI request."
+        )
+    st.session_state["_ai_request_count"] = request_count + 1
+    st.session_state["_ai_last_request"] = now
+
+
 import re
 import sympy as sp
 
@@ -867,14 +922,23 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                 with urlopen(request, timeout=30) as response:
                     payload = json.loads(response.read().decode("utf-8"))
             except HTTPError as exc:
-                details = exc.read().decode("utf-8", errors="replace")[:500]
                 raise RuntimeError(
-                    f"Gemini API returned HTTP {exc.code}: {details}"
-                ) from exc
-            except (URLError, TimeoutError, OSError) as exc:
-                raise RuntimeError(f"Could not reach the Gemini API: {exc}") from exc
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise RuntimeError("The Gemini API returned an invalid response.") from exc
+                    f"Gemini API request failed (HTTP {exc.code}). "
+                    "Check the API key, quota, and request settings."
+                ) from None
+            except (URLError, TimeoutError, OSError):
+                raise RuntimeError(
+                    "Could not reach the Gemini API. Please try again later."
+                ) from None
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise RuntimeError(
+                    "The Gemini API returned an invalid response."
+                ) from None
+            except Exception:
+                raise RuntimeError(
+                    "Gemini API request failed. Check the API key, quota, "
+                    "and request settings."
+                ) from None
 
             try:
                 text = payload["candidates"][0]["content"]["parts"][0]["text"]
@@ -921,8 +985,16 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
                     for chunk in response_stream:
                         if chunk.text:
                             yield chunk.text
-            except (APIError, httpx.TransportError) as exc:
-                raise RuntimeError(f"Gemini API request failed: {exc}") from exc
+            except (APIError, httpx.TransportError):
+                raise RuntimeError(
+                    "Gemini API request failed. Check the API key, quota, "
+                    "and request settings."
+                ) from None
+            except Exception:
+                raise RuntimeError(
+                    "Gemini API request failed. Check the API key, quota, "
+                    "and request settings."
+                ) from None
 
         return stream_response()
 
@@ -949,12 +1021,23 @@ def _request_agent_completion(provider: str, api_key: str, conversation):
         with urlopen(request, timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
-        details = exc.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"OpenAI API returned HTTP {exc.code}: {details}") from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise RuntimeError(f"Could not reach the OpenAI API: {exc}") from exc
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("The OpenAI API returned an invalid response.") from exc
+        raise RuntimeError(
+            f"OpenAI API request failed (HTTP {exc.code}). "
+            "Check the API key, quota, and request settings."
+        ) from None
+    except (URLError, TimeoutError, OSError):
+        raise RuntimeError(
+            "Could not reach the OpenAI API. Please try again later."
+        ) from None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RuntimeError(
+            "The OpenAI API returned an invalid response."
+        ) from None
+    except Exception:
+        raise RuntimeError(
+            "OpenAI API request failed. Check the API key, quota, "
+            "and request settings."
+        ) from None
 
     try:
         return payload["choices"][0]["message"]["content"]
@@ -1002,6 +1085,76 @@ def _agent_visible_response_chunks(chunks, raw_chunks):
 
     if not inside_tag and buffer:
         yield buffer
+
+
+def _sanitize_agent_markdown(text: str) -> str:
+    """Normalize display math and keep explanatory sentences out of math delimiters."""
+    code_segments = re.split(r"(```.*?```)", text, flags=re.DOTALL)
+    sentence_starters = re.compile(
+        r"\b(?:the answer|answer|solution|result|we can|we need|we|you|"
+        r"this means|this|that|therefore|because|first|next|finally|"
+        r"to solve|substitute|simplify|divide|multiply|no solution|"
+        r"it is|clearly|let)\b",
+        re.IGNORECASE,
+    )
+    math_words = {
+        "sin", "cos", "tan", "log", "lim", "max", "min", "exp", "det",
+        "gcd", "lcm",
+    }
+
+    def contains_english_sentence(value: str) -> bool:
+        plain_text = re.sub(r"\\(?:text|mathrm)\{[^{}]*\}", " ", value)
+        plain_text = re.sub(r"\\[A-Za-z]+", " ", plain_text)
+        words = [
+            word.lower()
+            for word in re.findall(r"\b[A-Za-z]{3,}\b", plain_text)
+            if word.lower() not in math_words
+        ]
+        return len(words) >= 4 or (
+            bool(words)
+            and sentence_starters.search(plain_text) is not None
+        )
+
+    def format_display_math(match) -> str:
+        body = match.group(1).strip()
+        if not body:
+            return ""
+        if contains_english_sentence(body):
+            lines = [line.strip() for line in body.splitlines() if line.strip()]
+            formatted_lines = [
+                line if contains_english_sentence(line) else f"$$\n{line}\n$$"
+                for line in lines
+            ]
+            return "\n\n" + "\n\n".join(formatted_lines) + "\n\n"
+        return f"\n\n$$\n{body}\n$$\n\n"
+
+    sanitized_segments = []
+    for index, segment in enumerate(code_segments):
+        if index % 2:
+            sanitized_segments.append(segment)
+            continue
+
+        segment = re.sub(
+            r"(?<!\$)\$\$(.+?)(?<!\$)\$\$",
+            format_display_math,
+            segment,
+            flags=re.DOTALL,
+        )
+        segment = re.sub(
+            r"(?<!\$)\$([^$\n]+)\$(?!\$)",
+            lambda match: (
+                match.group(1)
+                if contains_english_sentence(match.group(1))
+                else match.group(0)
+            ),
+            segment,
+        )
+        if segment.count("$$") % 2:
+            segment = segment.replace("$$", "")
+        segment = re.sub(r"[ \t]+\n", "\n", segment)
+        segment = re.sub(r"\n{3,}", "\n\n", segment)
+        sanitized_segments.append(segment)
+    return "".join(sanitized_segments).strip()
 
 
 def _translate_linear_word_problem(prompt: str):
@@ -1323,6 +1476,7 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
         answer, target, send_expression = _local_agent_response(prompt, conversation)
         return answer, target, send_expression, "Local SymPy"
 
+    _check_agent_rate_limit()
     completion = _request_agent_completion(provider, api_key, conversation)
     if provider == "gemini":
         raw_chunks = []
@@ -1407,7 +1561,11 @@ def render_ai_math_agent():
     conversation = st.session_state.setdefault("ai_chat", [])
     for index, message in enumerate(conversation):
         with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+            st.markdown(
+                _sanitize_agent_markdown(
+                    _redact_agent_secrets(message["content"])
+                )
+            )
             if message.get("send_expression"):
                 st.button(
                     "Send to Grapher / Solver",
@@ -1421,13 +1579,11 @@ def render_ai_math_agent():
     conversation.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
-    streamed_text = []
     with st.chat_message("assistant"):
         try:
             answer, target, send_expression, mode = _generate_agent_response(
                 prompt,
                 conversation,
-                lambda chunks: streamed_text.append(st.write_stream(chunks)),
             )
         except (
             RuntimeError,
@@ -1437,10 +1593,11 @@ def render_ai_math_agent():
             NameError,
             ZeroDivisionError,
         ) as exc:
-            answer = f"I couldn't solve that request: {exc}"
+            answer = f"I couldn't solve that request: {_redact_agent_secrets(exc)}"
             target = send_expression = None
             provider, _ = _agent_api_configuration()
             mode = provider.title() if provider else "Local SymPy"
+        answer = _redact_agent_secrets(answer)
         st.session_state["ai_chat"].append(
             {
                 "role": "assistant",
@@ -1453,11 +1610,7 @@ def render_ai_math_agent():
                 "mode": mode,
             }
         )
-        visible_response = streamed_text[0].strip() if streamed_text else ""
-        if visible_response and answer.startswith(visible_response):
-            st.markdown(answer[len(visible_response):])
-        else:
-            st.markdown(answer)
+        st.markdown(_sanitize_agent_markdown(answer))
         st.caption(f"Answered with {mode}.")
         if send_expression:
             st.button(
