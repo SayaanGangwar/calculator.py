@@ -33,8 +33,8 @@ from sympy.parsing.sympy_parser import (
 # PAGE CONFIG & SYMBOLIC SETUP
 # ==============================================================================
 st.set_page_config(
-    page_title="OmniMath — Universal Algebra & Graphing Calculator",
-    page_icon="🧮",
+    page_title="OmniMath STEM Studio — Interactive Mathematics & Physics Learning",
+    page_icon="📐",
     layout="wide",
 )
 
@@ -330,7 +330,7 @@ with $$ opening and closing delimiters each on separate lines and blank lines be
 after. Show each substitution and simplification in its own equation. Keep all English
 prose outside math delimiters; never put a sentence inside $ or $$.
 **Part 2: Strategy & Visual Sketch**: Directly below the walkthrough, give exactly two
-concise game-plan bullets, then include an optional <plot_spec> tag containing exactly
+concise study-strategy bullets, then include an optional <plot_spec> tag containing exactly
 one JSON object for a meaningful 2D visual. Do not draw ASCII diagrams or use fenced
 code blocks. Include the plot spec whenever the problem has a useful graph, number line,
 area, shape, vector, intercept, vertex, or discontinuity; omit the tag only when no
@@ -1357,16 +1357,21 @@ def _render_practice_card(message_index):
     with st.container(border=True):
         hud = st.columns(3)
         with hud[0]:
-            st.markdown(f"🏆 **Points:** {st.session_state['practice_score']}")
+            st.markdown(
+                f"**Mastery Score:** {st.session_state['practice_score']}"
+            )
         with hud[1]:
-            st.markdown(f"🔥 **Streak:** {st.session_state['practice_streak']}")
+            st.markdown(
+                f"**Study Streak:** {st.session_state['practice_streak']}"
+            )
             if st.session_state["practice_streak"] >= 2:
                 st.caption(
-                    f"{st.session_state['practice_multiplier']}x Multiplier!"
+                    f"Mastery multiplier: {st.session_state['practice_multiplier']}x"
                 )
         with hud[2]:
             st.markdown(
-                f"⭐ **Best Streak:** {st.session_state['practice_best_streak']}"
+                f"**Best Study Streak:** "
+                f"{st.session_state['practice_best_streak']}"
             )
 
         generation_error = st.session_state.pop(
@@ -1377,18 +1382,15 @@ def _render_practice_card(message_index):
             st.error(generation_error)
 
         st.markdown(_sanitize_agent_markdown(practice["question"]))
-        with st.expander("💡 Need a hint?"):
+        with st.expander("View a hint"):
             st.markdown(_sanitize_agent_markdown(practice["hint"]))
 
         if not practice["submitted"]:
-            icons = ("🔺", "🔷", "🟡", "🟩")
             answer_columns = st.columns(2)
-            for option_index, (icon, choice) in enumerate(
-                zip(icons, practice["choices"])
-            ):
+            for option_index, choice in enumerate(practice["choices"]):
                 with answer_columns[option_index % 2]:
                     st.button(
-                        f"{icon} {choice['label']}: {choice['text']}",
+                        f"{choice['label']}: {choice['text']}",
                         key=f"ai_practice_answer_{message_index}_{option_index}",
                         use_container_width=True,
                         on_click=_submit_practice_answer,
@@ -1399,8 +1401,8 @@ def _render_practice_card(message_index):
         if practice["submitted"]:
             if practice["was_correct"]:
                 st.success(
-                    f"**🎉 CORRECT! +{practice['awarded_points']} pts "
-                    f"(🔥 {practice['streak_after_answer']} Streak!)**"
+                    f"Correct — +{practice['awarded_points']} mastery points "
+                    f"(Study Streak: {practice['streak_after_answer']})"
                 )
                 if practice.get("celebration_pending"):
                     st.balloons()
@@ -1409,11 +1411,11 @@ def _render_practice_card(message_index):
             else:
                 correct_choice = practice["choices"][practice["correct_index"]]
                 st.error(
-                    f"**💥 Streak Lost! Correct answer was "
-                    f"{correct_choice['label']}: {correct_choice['text']}**"
+                    "Study streak reset. The correct answer was "
+                    f"{correct_choice['label']}: {correct_choice['text']}."
                 )
             st.button(
-                "⚡ Next Question",
+                "Continue Study Mode",
                 key=f"ai_practice_next_{message_index}",
                 type="primary",
                 use_container_width=True,
@@ -1439,7 +1441,7 @@ def _render_agent_message_controls(message_index, message, conversation):
         return
 
     if st.button(
-        "🎯 Practice a Similar Problem",
+        "Interactive Concept Check",
         key=f"ai_practice_generate_{message_index}",
     ):
         previous_question = message.get("original_question")
@@ -1453,7 +1455,7 @@ def _render_agent_message_controls(message_index, message, conversation):
                 "",
             )
         try:
-            with st.spinner("Generating a similar practice problem..."):
+            with st.spinner("Preparing a related concept check..."):
                 _store_practice_problem(
                     message_index,
                     previous_question,
@@ -2483,14 +2485,14 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
 def _send_agent_expression(expression: str, target: str):
     if target == "graph":
         st.session_state["surface_expression"] = expression
-        st.session_state["active_tab"] = "3D Surface Grapher"
+        st.session_state["active_tab"] = "STEM Visualization Lab"
     else:
         st.session_state["query_input"] = expression
-        st.session_state["active_tab"] = "OmniMath Solver"
+        st.session_state["active_tab"] = "Step-by-Step Study Mode"
 
 
 def render_ai_math_agent():
-    st.subheader("🤖 AI Math Agent")
+    st.subheader("🤖 AI Math Tutor")
     st.caption(
         "Ask a math question or word problem, then continue with follow-ups. "
         "Every parsed result is evaluated by SymPy."
@@ -4954,7 +4956,9 @@ def offline_calculator_html():
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OmniMath Full Offline App</title>
+<meta name="application-name" content="OmniMath STEM Studio">
+<meta name="description" content="Interactive mathematics and physics learning with step-by-step study tools and STEM visualizations.">
+<title>OmniMath STEM Studio — Interactive Mathematics &amp; Physics Learning</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
@@ -5028,7 +5032,7 @@ else:
             "Optional API key",
             type="password",
             key="ai_agent_api_key",
-            help="Used for AI Math Agent requests in this app session.",
+            help="Used for AI Math Tutor requests in this app session.",
         )
 st.markdown(
     """
@@ -5178,10 +5182,10 @@ st.sidebar.caption(
 
 solver_tab, surface_tab, simulators_tab, ai_agent_tab = _tabs_with_query_params(
     [
-        "OmniMath Solver",
-        "3D Surface Grapher",
-        "Physics & Engineering Simulators",
-        "AI Math Agent",
+        "Step-by-Step Study Mode",
+        "STEM Visualization Lab",
+        "STEM Simulation Lab",
+        "AI Math Tutor",
     ],
     key="active_tab",
 )

@@ -16,7 +16,9 @@ def offline_js_calculator_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OmniMath Browser App</title>
+<meta name="application-name" content="OmniMath STEM Studio">
+<meta name="description" content="Interactive mathematics and physics learning with step-by-step study tools and STEM visualizations.">
+<title>OmniMath STEM Studio — Interactive Mathematics &amp; Physics Learning</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
