@@ -340,10 +340,10 @@ whenever you provide an explanation.
 The plot spec supports these optional fields:
 {"title": "short title", "x_label": "x", "y_label": "y", "grid": true,
  "curves": [{"expr": "x**2", "x_min": -5, "x_max": 5, "label": "y = x^2",
-             "color": "#62c6f2", "style": "solid"}],
+             "color": "#38BDF8", "style": "solid"}],
  "points": [{"x": 1, "y": 2, "label": "open endpoint", "filled": false}],
  "polygons": [{"vertices": [[0, 0], [2, 0], [1, 2]], "label": "triangle",
-               "color": "#62c6f2", "alpha": 0.25}],
+               "color": "#38BDF8", "alpha": 0.25}],
  "annotations": [{"x": 1, "y": 2, "text": "vertex", "kind": "label"},
                  {"x": 0, "y": 0, "dx": 2, "dy": 1,
                   "text": "vector", "kind": "arrow"}]}
@@ -837,6 +837,14 @@ def _agent_api_configuration():
     if user_key:
         return st.session_state.get("ai_agent_provider", "gemini"), user_key
     return None, None
+
+
+def _sync_agent_provider():
+    st.session_state["ai_agent_provider"] = (
+        "gemini"
+        if st.session_state["ai_agent_provider_choice"] == "Gemini"
+        else "openai"
+    )
 
 
 def _redact_agent_secrets(value):
@@ -1782,9 +1790,9 @@ def render_strategy_plot(plot_spec):
             x_max = _plot_number(curve.get("x_max"), "x_max")
             if x_max <= x_min:
                 raise ValueError("Curve bounds must be increasing.")
-            color = curve.get("color", "#62c6f2")
+            color = curve.get("color", "#38BDF8")
             if not isinstance(color, str) or not is_color_like(color):
-                color = "#62c6f2"
+                color = "#38BDF8"
             style = curve.get("style", "solid")
             styles = {
                 "solid": "-",
@@ -1829,9 +1837,9 @@ def render_strategy_plot(plot_spec):
             ]
             if len(parsed_vertices) != len(vertices):
                 raise ValueError("Each polygon vertex must be an [x, y] pair.")
-            color = polygon.get("color", "#62c6f2")
+            color = polygon.get("color", "#38BDF8")
             if not isinstance(color, str) or not is_color_like(color):
-                color = "#62c6f2"
+                color = "#38BDF8"
             alpha = _plot_number(polygon.get("alpha", 0.25), "polygon alpha")
             if not 0 <= alpha <= 0.8:
                 raise ValueError("Polygon alpha must be between 0 and 0.8.")
@@ -1863,14 +1871,14 @@ def render_strategy_plot(plot_spec):
             )
 
         fig, ax = plt.subplots(figsize=(8, 5), dpi=180)
-        background = "#071a2c"
-        foreground = "#d9f0ff"
-        axes_background = "#12304a"
+        background = "#0E1117"
+        foreground = "#F0F6FC"
+        axes_background = "#161B22"
         fig.patch.set_facecolor(background)
         ax.set_facecolor(axes_background)
         ax.tick_params(colors=foreground, labelsize=9)
         for spine in ax.spines.values():
-            spine.set_color("#7893a8")
+            spine.set_color("#30363D")
 
         y_values = []
         for expression, x_min, x_max, label, color, style in curve_data:
@@ -1930,8 +1938,8 @@ def render_strategy_plot(plot_spec):
                 [point_y],
                 s=64,
                 marker="o",
-                facecolors="#62c6f2" if filled else axes_background,
-                edgecolors="#62c6f2",
+                facecolors="#38BDF8" if filled else axes_background,
+                edgecolors="#38BDF8",
                 linewidths=2,
                 zorder=5,
             )
@@ -1953,7 +1961,7 @@ def render_strategy_plot(plot_spec):
                     "",
                     xy=(anno_x + dx, anno_y + dy),
                     xytext=(anno_x, anno_y),
-                    arrowprops={"arrowstyle": "-|>", "color": "#ffd166", "lw": 2},
+                    arrowprops={"arrowstyle": "-|>", "color": "#FBBF24", "lw": 2},
                     zorder=4,
                 )
             if text:
@@ -1962,7 +1970,7 @@ def render_strategy_plot(plot_spec):
                     (anno_x + dx, anno_y + dy) if kind == "arrow" else (anno_x, anno_y),
                     xytext=(6, 7),
                     textcoords="offset points",
-                    color="#ffd166",
+                    color="#FBBF24",
                     fontsize=9,
                 )
 
@@ -1994,11 +2002,11 @@ def render_strategy_plot(plot_spec):
         else:
             ax.set_ylim(-5, 5)
 
-        ax.axhline(0, color="#b6c8d6", linewidth=1, alpha=0.8, zorder=1)
-        ax.axvline(0, color="#b6c8d6", linewidth=1, alpha=0.8, zorder=1)
+        ax.axhline(0, color="#9DA7B3", linewidth=1, alpha=0.8, zorder=1)
+        ax.axvline(0, color="#9DA7B3", linewidth=1, alpha=0.8, zorder=1)
         ax.grid(
             plot_spec.get("grid", True) is not False,
-            color="#7893a8",
+            color="#30363D",
             linestyle=":",
             linewidth=0.7,
             alpha=0.45,
@@ -2018,7 +2026,7 @@ def render_strategy_plot(plot_spec):
             color=foreground,
         )
         if any(curve[3] for curve in curve_data):
-            legend = ax.legend(facecolor=axes_background, edgecolor="#7893a8")
+            legend = ax.legend(facecolor=axes_background, edgecolor="#30363D")
             for text in legend.get_texts():
                 text.set_color(foreground)
         fig.tight_layout()
@@ -2482,7 +2490,7 @@ def _send_agent_expression(expression: str, target: str):
 
 
 def render_ai_math_agent():
-    st.subheader("AI Math Agent")
+    st.subheader("🤖 AI Math Agent")
     st.caption(
         "Ask a math question or word problem, then continue with follow-ups. "
         "Every parsed result is evaluated by SymPy."
@@ -3401,9 +3409,17 @@ def render_plot(expressions, labels, x_min=-10.0, x_max=10.0, points=None, title
         return
 
     fig, ax = plt.subplots(figsize=(8, 4.5))
+    background = "#0E1117"
+    axes_background = "#161B22"
+    foreground = "#F0F6FC"
+    fig.patch.set_facecolor(background)
+    ax.set_facecolor(axes_background)
+    ax.tick_params(colors=foreground, labelsize=9)
+    for spine in ax.spines.values():
+        spine.set_color("#30363D")
     x_vals = np.linspace(x_min, x_max, 600)
 
-    colors = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e"]
+    colors = ["#38BDF8", "#818CF8", "#34D399", "#FBBF24", "#F472B6"]
     for idx, (expr, label) in enumerate(zip(expressions, labels)):
         try:
             f_num = sp.lambdify(x, expr, modules=["numpy"])
@@ -3412,13 +3428,19 @@ def render_plot(expressions, labels, x_min=-10.0, x_max=10.0, points=None, title
                 y_vals = np.full_like(x_vals, float(y_vals))
             y_vals = np.array(y_vals, dtype=float)
             y_vals[np.abs(y_vals) > 1e5] = np.nan
-            ax.plot(x_vals, y_vals, label=label, color=colors[idx % len(colors)], linewidth=2.2)
+            ax.plot(
+                x_vals,
+                y_vals,
+                label=label,
+                color=colors[idx % len(colors)],
+                linewidth=2.2,
+            )
         except Exception:
             pass
 
     if points:
         for px, py, plabel in points:
-            ax.scatter([px], [py], color="black", zorder=5, s=60)
+            ax.scatter([px], [py], color="#38BDF8", zorder=5, s=60)
             ax.annotate(
                 plabel,
                 (px, py),
@@ -3426,16 +3448,21 @@ def render_plot(expressions, labels, x_min=-10.0, x_max=10.0, points=None, title
                 xytext=(8, 8),
                 fontsize=9,
                 fontweight="bold",
+                color=foreground,
             )
 
-    ax.axhline(0, color="black", linewidth=1)
-    ax.axvline(0, color="black", linewidth=1)
-    ax.grid(True, linestyle="--", alpha=0.5)
-    ax.set_title(title)
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
+    ax.axhline(0, color="#9DA7B3", linewidth=1)
+    ax.axvline(0, color="#9DA7B3", linewidth=1)
+    ax.grid(True, linestyle="--", color="#30363D", alpha=0.8)
+    ax.set_title(title, color=foreground)
+    ax.set_xlabel("x", color=foreground)
+    ax.set_ylabel("y", color=foreground)
     if labels:
-        ax.legend()
+        ax.legend(
+            facecolor=axes_background,
+            edgecolor="#30363D",
+            labelcolor=foreground,
+        )
     plt.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
@@ -3464,7 +3491,7 @@ def _evaluate_real_function(expression, values):
 
 
 def render_riemann_visualizer():
-    st.subheader("Riemann Sum Visualizer")
+    st.subheader("📐 Riemann Sum Visualizer")
     expression_text = st.text_input(
         "Function f(x)",
         value="x^2",
@@ -3556,7 +3583,7 @@ def render_riemann_visualizer():
 
 
 def render_taylor_visualizer():
-    st.subheader("Taylor Series Approximator")
+    st.subheader("📈 Taylor Series Approximator")
     expression_text = st.text_input(
         "Function f(x)",
         value="sin(x)",
@@ -3626,30 +3653,32 @@ def render_taylor_visualizer():
 
 
 def render_surface_grapher():
-    st.subheader("Interactive 3D Surface")
-    expression_text = st.text_input(
-        "Enter z = f(x, y)",
-        key="surface_expression",
-    )
-    x_range = st.slider(
-        "x range",
-        min_value=-10.0,
-        max_value=10.0,
-        step=0.5,
-        key="surface_x_range",
-    )
-    y_range = st.slider(
-        "y range",
-        min_value=-10.0,
-        max_value=10.0,
-        step=0.5,
-        key="surface_y_range",
-    )
-    colorscale = st.selectbox(
-        "Colorscale",
-        ["Viridis", "Plasma", "Inferno", "Cividis"],
-        key="surface_colorscale",
-    )
+    with st.container(border=True):
+        st.markdown("### 🌐 Interactive 3D surface")
+        st.caption("Adjust the function and viewing range to explore its shape.")
+        expression_text = st.text_input(
+            "Enter z = f(x, y)",
+            key="surface_expression",
+        )
+        x_range = st.slider(
+            "x range",
+            min_value=-10.0,
+            max_value=10.0,
+            step=0.5,
+            key="surface_x_range",
+        )
+        y_range = st.slider(
+            "y range",
+            min_value=-10.0,
+            max_value=10.0,
+            step=0.5,
+            key="surface_y_range",
+        )
+        colorscale = st.selectbox(
+            "Colorscale",
+            ["Viridis", "Plasma", "Inferno", "Cividis"],
+            key="surface_colorscale",
+        )
 
     try:
         expression = clean_and_parse(expression_text)
@@ -3748,7 +3777,7 @@ def projectile_trajectory(speed, angle_degrees, gravity, drag_coefficient):
 
 
 def render_projectile_simulator():
-    st.subheader("Projectile Motion with Air Drag")
+    st.subheader("🚀 Projectile Motion with Air Drag")
     velocity = st.slider(
         "Launch velocity (m/s)",
         min_value=1.0,
@@ -3825,7 +3854,7 @@ def render_projectile_simulator():
 
 
 def render_oscillator_simulator():
-    st.subheader("Damped Harmonic Oscillator")
+    st.subheader("〰️ Damped Harmonic Oscillator")
     st.caption("Assumes an initial displacement of 1 m and an initial velocity of 0 m/s.")
     mass = st.slider(
         "Mass, m (kg)",
@@ -3907,7 +3936,7 @@ def render_oscillator_simulator():
 
 
 def render_circuit_simulator():
-    st.subheader("RC / RLC Circuit Transient Response")
+    st.subheader("⚡ RC / RLC Circuit Transient Response")
     resistance = st.slider(
         "Resistance, R (Ω)",
         min_value=1.0,
@@ -4783,7 +4812,7 @@ def _tab_is_open(tab):
 
 
 def render_notebook():
-    st.subheader("Notebook / Scratchpad")
+    st.subheader("📝 Notebook / Scratchpad")
     source = st.text_area(
         "Enter one expression or assignment per line",
         value="v0 = 25\nt = 3.5\nd = v0*t - 0.5*9.8*t**2",
@@ -4808,7 +4837,7 @@ def render_notebook():
 
 
 def render_homework_checker():
-    st.subheader("Spot the Mistake")
+    st.subheader("🔎 Spot the Mistake")
     with st.form("homework_checker_form"):
         original = st.text_input(
             "Original Expression/Problem",
@@ -4820,7 +4849,7 @@ def render_homework_checker():
             placeholder="e.g. x^3/3",
             key="homework_attempt",
         )
-        submitted = st.form_submit_button("Check my work")
+        submitted = st.form_submit_button("Check my work", type="primary")
     if submitted:
         if not original.strip() or not attempt.strip():
             st.session_state["homework_result"] = {
@@ -4891,7 +4920,7 @@ def render_visual_calculus():
 
 
 def render_study_sheet():
-    st.subheader("LaTeX / Markdown Study Sheet")
+    st.subheader("📄 LaTeX / Markdown Study Sheet")
     history = st.session_state.get("calculation_history", [])
     if not history:
         st.info("Solved problems will appear here for selection and export.")
@@ -4929,7 +4958,7 @@ def offline_calculator_html():
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
-body { background: #071a2c; color: #d9f0ff; font-family: sans-serif; }
+body { background: #0E1117; color: #F0F6FC; font-family: sans-serif; }
 #loading { padding: 2rem; text-align: center; }
 </style>
 </head>
@@ -4944,10 +4973,11 @@ mount({
   requirements: ["sympy", "numpy", "plotly", "pandas", "matplotlib", "pillow", "pytesseract"],
   streamlitConfig: {
     "theme.base": "dark",
-    "theme.primaryColor": "#62c6f2",
-    "theme.backgroundColor": "#071a2c",
-    "theme.secondaryBackgroundColor": "#12304a",
-    "theme.textColor": "#d9f0ff",
+    "theme.primaryColor": "#6366F1",
+    "theme.backgroundColor": "#0E1117",
+    "theme.secondaryBackgroundColor": "#161B22",
+    "theme.textColor": "#F0F6FC",
+    "theme.font": "sans serif",
     "client.toolbarMode": "viewer"
   }
 }, document.getElementById("root"));
@@ -4958,45 +4988,23 @@ mount({
     return template.replace("__OMNIMATH_SOURCE_JSON__", source_json)
 
 
-st.sidebar.title("Math Reference Guide")
-themes = {
-    "Midnight Dark": {
-        "background": "#10131d",
-        "foreground": "#e8ecf5",
-        "surface": "#1b2232",
-        "accent": "#91a7ff",
-    },
-    "Clean Light": {
-        "background": "#f7f8fb",
-        "foreground": "#202536",
-        "surface": "#ffffff",
-        "accent": "#3157a4",
-    },
-    "Matrix Green": {
-        "background": "#06120b",
-        "foreground": "#c7f9cc",
-        "surface": "#102318",
-        "accent": "#50fa7b",
-    },
-    "Ocean Blue": {
-        "background": "#071a2c",
-        "foreground": "#d9f0ff",
-        "surface": "#12304a",
-        "accent": "#62c6f2",
-    },
+theme_colors = {
+    "background": "#0E1117",
+    "foreground": "#F0F6FC",
+    "surface": "#161B22",
+    "accent": "#6366F1",
 }
-theme_index = list(themes).index("Ocean Blue") if sys.platform == "emscripten" else 0
-selected_theme = st.sidebar.selectbox("Color theme", list(themes), index=theme_index)
-theme_colors = themes[selected_theme]
-st.sidebar.download_button(
-    "Download Full OmniMath App (.html)",
-    data=offline_calculator_html(),
-    file_name="OmniMath_Full_Offline.html",
-    mime="text/html",
-    key="download_offline_calculator",
-)
+
+st.sidebar.title("🧮 OmniMath")
+st.sidebar.caption("A focused workspace for solving, graphing, and practicing math.")
+st.sidebar.subheader("🧭 Workspace")
+st.sidebar.caption("Choose a workspace tab to switch between tools.")
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
+st.sidebar.subheader("🔐 API key status")
 if sys.platform == "emscripten":
+    st.sidebar.caption(
+        "Optional Gemini key for AI responses; kept in this browser session."
+    )
     st.sidebar.text_input(
         "Gemini API Key",
         type="password",
@@ -5005,49 +5013,109 @@ if sys.platform == "emscripten":
     )
 elif configured_agent_key:
     st.sidebar.caption(
-        f"AI Math Agent API key detected ({configured_agent_provider.title()})."
+        f"{configured_agent_provider.title()} key detected from app settings; the key is hidden."
     )
 else:
-    with st.sidebar.expander("AI Math Agent API key"):
+    st.sidebar.caption("Optional key for AI responses; local SymPy works without one.")
+    with st.sidebar.expander("Configure an API key"):
         st.selectbox(
             "Provider",
             ["Gemini", "OpenAI"],
             key="ai_agent_provider_choice",
-        )
-        st.session_state["ai_agent_provider"] = (
-            "gemini"
-            if st.session_state["ai_agent_provider_choice"] == "Gemini"
-            else "openai"
+            on_change=_sync_agent_provider,
         )
         st.text_input(
             "Optional API key",
             type="password",
             key="ai_agent_api_key",
-            help="Leave blank to use the local SymPy math agent.",
+            help="Used for AI Math Agent requests in this app session.",
         )
 st.markdown(
-    f"""
+    """
     <style>
-    .stApp, [data-testid="stSidebar"] {{
-        background-color: {theme_colors["background"]};
-        color: {theme_colors["foreground"]};
-    }}
-    h1, h2, h3, label {{
-        color: {theme_colors["accent"]} !important;
-    }}
-    .stTextInput input, .stTextArea textarea {{
-        background-color: {theme_colors["surface"]};
-        color: {theme_colors["foreground"]};
-        border-color: {theme_colors["accent"]};
-    }}
-    div[data-testid="stLatex"] {{
-        background-color: {theme_colors["surface"]};
-        border-radius: 0.5rem;
-        padding: 0.5rem;
-    }}
-    div[data-testid="stMarkdownContainer"] {{
-        color: {theme_colors["foreground"]};
-    }}
+    :root {
+        --omni-bg: #0E1117;
+        --omni-surface: #161B22;
+        --omni-text: #F0F6FC;
+        --omni-muted: #9DA7B3;
+        --omni-accent: #6366F1;
+        --omni-cyan: #38BDF8;
+        --omni-border: #30363D;
+    }
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: var(--omni-bg);
+        color: var(--omni-text);
+    }
+    [data-testid="stSidebar"] {
+        background: #0B0F15;
+        border-right: 1px solid var(--omni-border);
+    }
+    .block-container {
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+    }
+    h1, h2, h3, h4, label, [data-testid="stMarkdownContainer"] {
+        color: var(--omni-text);
+    }
+    h1, h2, h3 {
+        letter-spacing: -0.02em;
+    }
+    [data-testid="stCaptionContainer"] {
+        color: var(--omni-muted);
+    }
+    [data-testid="stVerticalBlockBorderWrapper"],
+    [data-testid="stExpander"] {
+        border-color: var(--omni-border);
+        border-radius: 12px;
+    }
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background: rgba(22, 27, 34, 0.62);
+    }
+    .stTextInput input, .stTextArea textarea, [data-baseweb="select"] > div {
+        background: var(--omni-surface);
+        color: var(--omni-text);
+        border-color: var(--omni-border);
+        border-radius: 12px;
+    }
+    div[data-testid="stLatex"] {
+        background: var(--omni-surface);
+        border: 1px solid var(--omni-border);
+        border-radius: 12px;
+        padding: 0.65rem 0.8rem;
+    }
+    div.stButton > button, div.stDownloadButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        border-radius: 12px;
+        transition: background-color 160ms ease, border-color 160ms ease,
+                    transform 160ms ease, box-shadow 160ms ease;
+    }
+    div.stButton > button:not([kind="primary"]),
+    div.stDownloadButton > button:not([kind="primary"]) {
+        border: 1px solid var(--omni-border);
+        background: var(--omni-surface);
+        color: var(--omni-text);
+    }
+    div.stButton > button:hover, div.stDownloadButton > button:hover {
+        border-color: var(--omni-cyan);
+        transform: translateY(-1px);
+        box-shadow: 0 4px 14px rgba(56, 189, 248, 0.12);
+    }
+    div.stButton > button[kind="primary"],
+    [data-testid="stFormSubmitButton"] > button[kind="primary"] {
+        background: var(--omni-accent);
+        border-color: var(--omni-accent);
+        color: #FFFFFF;
+    }
+    [data-testid="stTabs"] [role="tab"] {
+        border-radius: 8px 8px 0 0;
+        transition: color 160ms ease, background-color 160ms ease;
+    }
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+        color: var(--omni-cyan);
+    }
+    [data-testid="stSlider"] [role="slider"] {
+        background: var(--omni-accent);
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -5055,6 +5123,8 @@ st.markdown(
 
 initialize_shareable_state()
 
+st.sidebar.subheader("⚡ Quick examples")
+st.sidebar.caption("Load a ready-made problem into the calculator.")
 reference_categories = {
     "Arithmetic & Units": [
         ("Arithmetic", "(5 + 6) * 5"),
@@ -5101,6 +5171,10 @@ for category, examples in reference_categories.items():
                 on_click=set_example_query,
                 args=(query,),
             )
+st.sidebar.subheader("💡 Quick tips")
+st.sidebar.caption(
+    "Use parentheses to control order; enter a graph or calculus request directly."
+)
 
 solver_tab, surface_tab, simulators_tab, ai_agent_tab = _tabs_with_query_params(
     [
@@ -5146,13 +5220,18 @@ if _tab_is_open(solver_tab):
                 ):
                     extract_math_text(camera_math_image)
 
-            st.title("OmniMath Calculator")
-            user_input = st.text_input(
-                "Enter a math expression or query (e.g., derivative of x^3):",
-                key="query_input",
-            )
-            if user_input:
-                handle_universal_query(user_input)
+            with st.container(border=True):
+                st.markdown("### 🧮 OmniMath Calculator")
+                st.caption(
+                    "Enter an expression, equation, or natural-language math request."
+                )
+                user_input = st.text_input(
+                    "Math problem",
+                    placeholder="e.g., derivative of x^3",
+                    key="query_input",
+                )
+                if user_input:
+                    handle_universal_query(user_input)
 
         with notebook_tab:
             render_notebook()
@@ -5172,15 +5251,18 @@ if _tab_is_open(surface_tab):
 
 if _tab_is_open(simulators_tab):
     with simulators_tab:
-        selected_simulator = st.selectbox(
-            "Choose a simulator",
-            [
-                "Projectile Motion with Air Drag",
-                "Damped Harmonic Oscillator",
-                "RC / RLC Circuit Transient Response",
-            ],
-            key="physics_simulator",
-        )
+        with st.container(border=True):
+            st.markdown("### ⚙️ Physics & engineering")
+            st.caption("Choose a model to explore its response to changing parameters.")
+            selected_simulator = st.selectbox(
+                "Choose a simulator",
+                [
+                    "Projectile Motion with Air Drag",
+                    "Damped Harmonic Oscillator",
+                    "RC / RLC Circuit Transient Response",
+                ],
+                key="physics_simulator",
+            )
         if selected_simulator == "Projectile Motion with Air Drag":
             render_projectile_simulator()
         elif selected_simulator == "Damped Harmonic Oscillator":
@@ -5193,6 +5275,8 @@ if _tab_is_open(ai_agent_tab):
         render_ai_math_agent()
 
 sync_shareable_state()
+st.sidebar.subheader("🔗 Share & export")
+st.sidebar.caption("Copy a share link or save the browser-hosted app.")
 with st.sidebar.expander("Shareable problem link"):
     query_string = urlencode(st.query_params.to_dict(), doseq=True)
     if query_string:
@@ -5200,3 +5284,10 @@ with st.sidebar.expander("Shareable problem link"):
         st.code(f"?{query_string}", language="text")
     else:
         st.caption("Enter a problem or adjust a graph/simulator to create a share link.")
+st.sidebar.download_button(
+    "Download OmniMath app (.html)",
+    data=offline_calculator_html(),
+    file_name="OmniMath_Full_Offline.html",
+    mime="text/html",
+    key="download_offline_calculator",
+)
