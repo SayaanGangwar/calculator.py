@@ -33,17 +33,20 @@ from sympy.parsing.sympy_parser import (
 # PAGE CONFIG & SYMBOLIC SETUP
 # ==============================================================================
 st.set_page_config(
-    st.markdown(
+    page_title="OmniMath STEM Studio — Interactive Mathematics & Physics Learning",
+    page_icon="📐",
+    layout="wide",
+)
+
+st.markdown(
     """
     <style>
-    /* Gradient Page Title */
     h1 {
         background: linear-gradient(90deg, #38BDF8, #818CF8, #C084FC);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         font-weight: 800 !important;
     }
-    /* Vibrant Gradient Buttons */
     div.stButton > button {
         background: linear-gradient(135deg, #4F46E5, #0284C7) !important;
         color: #FFFFFF !important;
@@ -56,7 +59,6 @@ st.set_page_config(
         transform: translateY(-1px) !important;
         box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35) !important;
     }
-    /* Colorful Sidebar Expander Accents */
     section[data-testid="stSidebar"] details {
         border-left: 3px solid #38BDF8 !important;
         background-color: rgba(30, 41, 59, 0.55) !important;
@@ -68,10 +70,7 @@ st.set_page_config(
     unsafe_allow_html=True,
 )
 
-    page_title="OmniMath STEM Studio — Interactive Mathematics & Physics Learning",
-    page_icon="📐",
-    layout="wide",
-)
+
 
 TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication_application,
