@@ -3226,10 +3226,10 @@ def _generate_agent_response(prompt: str, conversation, stream_writer=None):
 def _send_agent_expression(expression: str, target: str):
     if target == "graph":
         st.session_state["surface_expression"] = expression
-        st.session_state["active_tab"] = "STEM Visualization Lab"
+        st.session_state["active_tab"] = "3D Surface Grapher"
     else:
         st.session_state["query_input"] = expression
-        st.session_state["active_tab"] = "Step-by-Step Study Mode"
+        st.session_state["active_tab"] = "OmniMath Solver"
 
 
 def render_ai_math_agent():
@@ -3251,6 +3251,9 @@ def render_ai_math_agent():
             )
             _render_agent_message_controls(index, message, conversation)
     prompt = st.chat_input("Ask a math question or follow up...", key="ai_chat_input")
+    sidebar_prompt = st.session_state.pop("_pending_ai_sidebar_prompt", None)
+    if sidebar_prompt is not None:
+        prompt = sidebar_prompt
     if not prompt:
         return
     conversation.append({"role": "user", "content": prompt})
@@ -5560,6 +5563,22 @@ def _handle_universal_query(raw_query: str):
 
 def set_example_query(query: str):
     st.session_state["query_input"] = query
+    st.session_state["active_tab"] = "OmniMath Solver"
+
+
+def set_ai_sidebar_prompt(prompt: str):
+    st.session_state["_pending_ai_sidebar_prompt"] = prompt
+    st.session_state["active_tab"] = "AI Math Agent"
+
+
+def set_surface_preset(expression: str):
+    st.session_state["surface_expression"] = expression
+    st.session_state["active_tab"] = "3D Surface Grapher"
+
+
+def set_simulator_preset(simulator: str):
+    st.session_state["physics_simulator"] = simulator
+    st.session_state["active_tab"] = "Physics & Engineering Simulators"
 
 
 def extract_math_text(image_file):
@@ -5716,6 +5735,10 @@ def initialize_shareable_state():
             "Ignored invalid share-link parameter(s): "
             + ", ".join(sorted(invalid_parameters))
         )
+    st.session_state["_share_query_snapshot"] = {
+        query_name: _query_value(query_name)
+        for query_name, _ in parsers.values()
+    }
 
 
 SHAREABLE_STATE = {
@@ -5752,16 +5775,43 @@ def sync_shareable_state():
     st.session_state["_share_query_snapshot"] = {
         query_name: _query_value(query_name) for query_name in SHAREABLE_STATE
     }
+    st.session_state["_share_link_ready"] = True
 
 
-def _tabs_with_query_params(labels, key):
+MAIN_TAB_LABELS = [
+    "OmniMath Solver",
+    "3D Surface Grapher",
+    "Physics & Engineering Simulators",
+    "AI Math Agent",
+]
+
+
+def _tabs_with_state(labels, key):
     try:
         parameters = inspect.signature(st.tabs).parameters
     except (TypeError, ValueError):
         parameters = {}
-    if "key" in parameters and "bind" in parameters:
-        return st.tabs(labels, key=key, bind="query-params")
+    if "key" in parameters and "on_change" in parameters:
+        return st.tabs(labels, key=key, on_change="rerun")
+    if "key" in parameters:
+        return st.tabs(labels, key=key)
     return st.tabs(labels)
+
+
+def _active_main_tab_name(tabs, labels, key):
+    open_tabs = [
+        label
+        for label, tab in zip(labels, tabs)
+        if getattr(tab, "open", False)
+    ]
+    if len(open_tabs) == 1:
+        return open_tabs[0]
+    selected = st.session_state.get(key)
+    if type(selected) is int and 0 <= selected < len(labels):
+        return labels[selected]
+    if isinstance(selected, str) and selected in labels:
+        return selected
+    return labels[0]
 
 
 def _tab_is_open(tab):
@@ -6029,6 +6079,16 @@ selected_theme = st.sidebar.selectbox(
     key="app_theme",
 )
 theme = THEMES[selected_theme]
+if selected_theme == "Classic Light":
+    theme_control_background = "#E2E8F0"
+    theme_control_text = "#0F172A"
+    theme_control_border = "#2563EB"
+    theme_header_icon = "#0F172A"
+else:
+    theme_control_background = "#1E293B"
+    theme_control_text = "#F8FAFC"
+    theme_control_border = "#38BDF8"
+    theme_header_icon = "#F8FAFC"
 
 st.sidebar.title("🧮 OmniMath")
 st.sidebar.caption("A focused workspace for solving, graphing, and practicing math.")
@@ -6188,6 +6248,25 @@ theme_css = """
 .stApp, [data-testid="stAppViewContainer"] {
     background: __BACKGROUND__ !important;
 }
+header[data-testid="stHeader"] {
+    background: transparent !important;
+    color: __HEADER_ICON__ !important;
+}
+header[data-testid="stHeader"] button,
+header[data-testid="stHeader"] svg {
+    color: __HEADER_ICON__ !important;
+    fill: currentColor !important;
+    stroke: currentColor !important;
+}
+div[data-testid="stSelectbox"] {
+    background: __SURFACE__ !important;
+    color: __TEXT__ !important;
+}
+div[data-testid="stSelectbox"] [data-baseweb="select"] > div {
+    background: __SURFACE__ !important;
+    color: __TEXT__ !important;
+    border-color: __BORDER__ !important;
+}
 section[data-testid="stSidebar"],
 section[data-testid="stSidebar"] > div {
     background: linear-gradient(180deg, __SIDEBAR__ 0%, __BACKGROUND__ 100%) !important;
@@ -6231,6 +6310,16 @@ div.stButton > button:not([kind="primary"]) {
     background: linear-gradient(135deg, __ACCENT_START__, __ACCENT_END__) !important;
     color: #FFFFFF !important;
 }
+div[data-testid="stDownloadButton"] button,
+section[data-testid="stSidebar"] button,
+section[data-testid="stSidebar"] div.stButton > button,
+section[data-testid="stSidebar"] div[data-testid="stFormSubmitButton"] button,
+section[data-testid="stSidebar"] div.stButton > button[data-testid="stBaseButton-secondary"],
+section[data-testid="stSidebar"] div.stButton > button[data-testid="stBaseButton-primary"] {
+    background: __CONTROL_BACKGROUND__ !important;
+    color: __CONTROL_TEXT__ !important;
+    border: 1px solid __CONTROL_BORDER__ !important;
+}
 [data-testid="stAppViewContainer"] {
     --omni-bg: __BACKGROUND__;
     --omni-surface: __SURFACE__;
@@ -6245,72 +6334,132 @@ div.stButton > button:not([kind="primary"]) {
 """
 for token, color in theme.items():
     theme_css = theme_css.replace(f"__{token.upper()}__", color)
+theme_css = theme_css.replace("__HEADER_ICON__", theme_header_icon)
+theme_css = theme_css.replace("__CONTROL_BACKGROUND__", theme_control_background)
+theme_css = theme_css.replace("__CONTROL_TEXT__", theme_control_text)
+theme_css = theme_css.replace("__CONTROL_BORDER__", theme_control_border)
 st.markdown(theme_css, unsafe_allow_html=True)
 
 initialize_shareable_state()
-
-st.sidebar.subheader("⚡ Quick examples")
-st.sidebar.caption("Load a ready-made problem into the calculator.")
-reference_categories = {
-    "Arithmetic & Units": [
-        ("Arithmetic", "(5 + 6) * 5"),
-        ("Unit conversion", "convert 100 km to miles"),
-    ],
-    "Algebra & Equations": [
-        ("Solve an equation", "3(x + 2) = 5x - 4"),
-        ("Systems of equations", "x + y = 10, x - y = 2"),
-        ("Factor", "factor x^2 - 9"),
-        ("Expand", "expand (x + 2)^2"),
-    ],
-    "Calculus": [
-        ("Derivative", "derivative of x^3 + 2x"),
-        ("Integral", "integrate x^2"),
-        ("Limit", "limit sin(x)/x as x -> 0"),
-        ("ODE", "ode y' = y"),
-    ],
-    "Series & Sums": [
-        ("Taylor series", "series sin(x)"),
-        ("Summation", "sum 1/n^2 from 1 to oo"),
-    ],
-    "Expression Tools": [
-        ("Partial fractions", "apart (x^2 + 1)/(x*(x + 1))"),
-        ("Trig simplification", "trigsimp sin(x)^2 + cos(x)^2"),
-        ("Graph", "graph sin(x) from -10 to 10"),
-    ],
-    "Matrices, Statistics & Number Theory": [
-        ("Determinant", "det [[1,2],[3,4]]"),
-        ("Inverse", "inv [[1,2],[3,4]]"),
-        ("Eigenvalues and vectors", "eigen [[1,2],[3,4]]"),
-        ("RREF", "rref [[1,2,3],[4,5,6]]"),
-        ("Statistics", "stats 10, 20, 30, 40"),
-        ("Prime factors", "prime factors 360"),
-        ("GCD", "gcd 48, 180"),
-        ("LCM", "lcm 12, 15"),
-    ],
+legacy_tab_labels = {
+    "Step-by-Step Study Mode": "OmniMath Solver",
+    "STEM Visualization Lab": "3D Surface Grapher",
+    "STEM Simulation Lab": "Physics & Engineering Simulators",
+    "AI Math Tutor": "AI Math Agent",
 }
-for category, examples in reference_categories.items():
-    with st.sidebar.expander(category):
-        for label, query in examples:
-            st.button(
-                label,
-                key=f"example_{category}_{label}",
-                on_click=set_example_query,
-                args=(query,),
-            )
-st.sidebar.subheader("💡 Quick tips")
-st.sidebar.caption(
-    "Use parentheses to control order; enter a graph or calculus request directly."
-)
+active_tab_state = st.session_state.get("active_tab")
+if isinstance(active_tab_state, str) and active_tab_state in legacy_tab_labels:
+    st.session_state["active_tab"] = legacy_tab_labels[active_tab_state]
+elif active_tab_state not in MAIN_TAB_LABELS:
+    st.session_state["active_tab"] = MAIN_TAB_LABELS[0]
 
-solver_tab, surface_tab, simulators_tab, ai_agent_tab = _tabs_with_query_params(
-    [
-        "Step-by-Step Study Mode",
-        "STEM Visualization Lab",
-        "STEM Simulation Lab",
-        "AI Math Tutor",
-    ],
+solver_tab, surface_tab, simulators_tab, ai_agent_tab = _tabs_with_state(
+    MAIN_TAB_LABELS,
     key="active_tab",
 )
+
+active_main_tab = _active_main_tab_name(
+    [solver_tab, surface_tab, simulators_tab, ai_agent_tab],
+    MAIN_TAB_LABELS,
+    "active_tab",
+)
+if active_main_tab == "OmniMath Solver":
+    st.sidebar.subheader("📚 Math Reference Guide")
+    st.sidebar.caption("Choose an example to calculate it immediately.")
+    reference_categories = {
+        "Arithmetic & Units": [
+            ("Arithmetic", "(5 + 6) * 5"),
+            ("Unit conversion", "convert 100 km to miles"),
+        ],
+        "Algebra & Equations": [
+            ("Solve an equation", "3(x + 2) = 5x - 4"),
+            ("Systems of equations", "x + y = 10, x - y = 2"),
+            ("Factor", "factor x^2 - 9"),
+            ("Expand", "expand (x + 2)^2"),
+        ],
+        "Calculus": [
+            ("Derivative", "derivative of x^3 + 2x"),
+            ("Integral", "integrate x^2"),
+            ("Limit", "limit sin(x)/x as x -> 0"),
+            ("ODE", "ode y' = y"),
+        ],
+        "Series & Sums": [
+            ("Taylor series", "series sin(x)"),
+            ("Summation", "sum 1/n^2 from 1 to oo"),
+        ],
+        "Expression Tools": [
+            ("Partial fractions", "apart (x^2 + 1)/(x*(x + 1))"),
+            ("Trig simplification", "trigsimp sin(x)^2 + cos(x)^2"),
+            ("Graph", "graph sin(x) from -10 to 10"),
+        ],
+        "Matrices": [
+            ("Determinant", "det [[1,2],[3,4]]"),
+            ("Inverse", "inv [[1,2],[3,4]]"),
+            ("Eigenvalues and vectors", "eigen [[1,2],[3,4]]"),
+            ("RREF", "rref [[1,2,3],[4,5,6]]"),
+        ],
+        "Statistics & Number Theory": [
+            ("Statistics", "stats 10, 20, 30, 40"),
+            ("Prime factors", "prime factors 360"),
+            ("GCD", "gcd 48, 180"),
+            ("LCM", "lcm 12, 15"),
+        ],
+    }
+    for category, examples in reference_categories.items():
+        with st.sidebar.expander(category):
+            for label, query in examples:
+                st.button(
+                    label,
+                    key=f"example_{category}_{label}",
+                    on_click=set_example_query,
+                    args=(query,),
+                )
+    st.sidebar.subheader("💡 Quick tips")
+    st.sidebar.caption(
+        "Use parentheses to control order; enter an expression or natural-language math request."
+    )
+elif active_main_tab == "AI Math Agent":
+    st.sidebar.subheader("🤖 AI Study Prompts")
+    for index, prompt in enumerate(
+        [
+            "Explain the product rule using a worked example.",
+            "Give me a guided practice problem on factoring quadratics.",
+            "Help me solve a system of two linear equations step by step.",
+        ],
+        1,
+    ):
+        st.sidebar.button(
+            f"Study prompt {index}",
+            key=f"ai_sidebar_prompt_{index}",
+            on_click=set_ai_sidebar_prompt,
+            args=(prompt,),
+        )
+elif active_main_tab == "3D Surface Grapher":
+    st.sidebar.subheader("🌐 Surface Presets")
+    for label, expression in [
+        ("Sinc ripple", "sin(sqrt(x^2 + y^2))"),
+        ("Saddle", "x^2 - y^2"),
+        ("Wave surface", "sin(x) * cos(y)"),
+    ]:
+        st.sidebar.button(
+            label,
+            key=f"surface_preset_{label}",
+            on_click=set_surface_preset,
+            args=(expression,),
+        )
+else:
+    st.sidebar.subheader("⚙️ Simulator Presets")
+    for simulator in [
+        "Projectile Motion with Air Drag",
+        "Damped Harmonic Oscillator",
+        "RC / RLC Circuit Transient Response",
+    ]:
+        st.sidebar.button(
+            simulator,
+            key=f"simulator_preset_{simulator}",
+            on_click=set_simulator_preset,
+            args=(simulator,),
+        )
 
 if _tab_is_open(solver_tab):
     with solver_tab:
@@ -6400,16 +6549,23 @@ if _tab_is_open(ai_agent_tab):
     with ai_agent_tab:
         render_ai_math_agent()
 
-sync_shareable_state()
 st.sidebar.subheader("🔗 Share & export")
-st.sidebar.caption("Copy a share link or save the browser-hosted app.")
+st.sidebar.caption("Generate a share link only when you choose to share your current settings.")
 with st.sidebar.expander("Shareable problem link"):
-    query_string = urlencode(st.query_params.to_dict(), doseq=True)
-    if query_string:
-        st.caption("Copy this query string and append it to the app URL:")
-        st.code(f"?{query_string}", language="text")
+    st.button(
+        "Copy Shareable Link",
+        key="create_shareable_link",
+        on_click=sync_shareable_state,
+    )
+    if st.session_state.get("_share_link_ready"):
+        query_string = urlencode(st.query_params.to_dict(), doseq=True)
+        if query_string:
+            st.caption("The share link is ready. Copy the URL or query string:")
+            st.code(f"?{query_string}", language="text")
+        else:
+            st.caption("Enter a problem or adjust a graph/simulator before sharing.")
     else:
-        st.caption("Enter a problem or adjust a graph/simulator to create a share link.")
+        st.caption("Click the button to add the current app settings to the URL.")
 st.sidebar.download_button(
     "Download OmniMath app (.html)",
     data=offline_calculator_html(),
