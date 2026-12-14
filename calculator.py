@@ -55,6 +55,17 @@ st.markdown(
         font-weight: 600 !important;
         transition: transform 0.15s ease, box-shadow 0.15s ease !important;
     }
+    div.stButton > button[data-testid="stBaseButton-secondary"],
+    div.stButton > button[data-testid="stBaseButton-primary"],
+    button[data-testid="stBaseButton-secondary"],
+    button[data-testid="stBaseButton-primary"],
+    div[data-testid="stDownloadButton"] button,
+    div[data-testid="stFormSubmitButton"] button {
+        background: linear-gradient(135deg, #4F46E5, #0284C7) !important;
+        color: #FFFFFF !important;
+        border: 1px solid #38BDF8 !important;
+        border-radius: 10px !important;
+    }
     div.stButton > button:hover {
         transform: translateY(-1px) !important;
         box-shadow: 0 4px 16px rgba(56, 189, 248, 0.35) !important;
@@ -367,6 +378,52 @@ def _matrix_result_latex(operation, matrix, result):
         )
 
     return _eigenvects_latex(result)
+
+
+def _matrix_solution_steps(operation, matrix, result):
+    steps = [f"Input matrix: $A = {sp.latex(matrix)}$."]
+    if operation == "det":
+        steps.append(f"Evaluate the determinant: $\\det(A) = {sp.latex(result)}$.")
+    elif operation == "inv":
+        steps.extend(
+            [
+                f"Compute the inverse: $A^{{-1}} = {sp.latex(result)}$.",
+                f"Verify it: $A A^{{-1}} = {sp.latex(matrix * result)} = I$.",
+            ]
+        )
+    elif operation == "rref":
+        reduced_matrix, pivot_columns = result
+        pivot_numbers = ", ".join(str(column + 1) for column in pivot_columns)
+        steps.append(
+            f"Reduce $A$ to reduced row-echelon form: "
+            f"${sp.latex(matrix)} \\longrightarrow {sp.latex(reduced_matrix)}$."
+        )
+        if pivot_numbers:
+            steps.append(f"Pivot columns (1-indexed): ${pivot_numbers}$.")
+        else:
+            steps.append("There are no pivot columns.")
+    else:
+        eigenvalue_symbol = sp.Symbol("lambda")
+        characteristic_polynomial = sp.factor(
+            (matrix - eigenvalue_symbol * sp.eye(matrix.rows)).det()
+        )
+        steps.append(
+            "Find the eigenvalues from the characteristic equation: "
+            f"$\\det(A - \\lambda I) = "
+            f"{sp.latex(characteristic_polynomial)} = 0$."
+        )
+        for index, (eigenvalue, multiplicity, eigenvectors) in enumerate(result, 1):
+            eigenvalue_latex = sp.latex(eigenvalue)
+            steps.append(
+                f"For $\\lambda_{{{index}}} = {eigenvalue_latex}$ "
+                f"(algebraic multiplicity {multiplicity}), solve "
+                "$(A - \\lambda_i I)\\mathbf{v} = \\mathbf{0}$."
+            )
+            for vector in eigenvectors:
+                steps.append(
+                    f"An eigenvector is $\\mathbf{{v}} = {sp.latex(vector)}$."
+                )
+    return steps
 
 
 def _eigenvects_latex(result):
@@ -4447,7 +4504,7 @@ def _handle_universal_query(raw_query: str):
             record_solution_answer(result_latex)
             show_steps(
                 "Show Step-by-Step Solution",
-                [f"Input matrix: {sp.latex(matrix)}", f"Apply the {operation} operation to the matrix."],
+                _matrix_solution_steps(operation, matrix, result),
             )
         except (ValueError, TypeError, SyntaxError, sp.matrices.exceptions.NonInvertibleMatrixError):
             st.warning("Could not perform that matrix operation. Check the matrix format and operation.")
