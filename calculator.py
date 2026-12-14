@@ -5183,6 +5183,82 @@ theme_colors = {
     "accent": "#6366F1",
 }
 
+THEMES = {
+    "Cyber Cyan (Default)": {
+        "background": "#0B0F19",
+        "sidebar": "#101729",
+        "surface": "#131A2B",
+        "text": "#F8FAFC",
+        "muted": "#A8B3C7",
+        "accent_start": "#4F46E5",
+        "accent_end": "#0284C7",
+        "title_gradient": "linear-gradient(90deg, #38BDF8, #818CF8, #C084FC)",
+        "glow": "rgba(2, 132, 199, 0.4)",
+        "border": "rgba(56, 189, 248, 0.28)",
+    },
+    "Neon Synthwave": {
+        "background": "#120924",
+        "sidebar": "#1B1033",
+        "surface": "#24163D",
+        "text": "#FAF5FF",
+        "muted": "#C4B5FD",
+        "accent_start": "#7C3AED",
+        "accent_end": "#EC4899",
+        "title_gradient": "linear-gradient(90deg, #A78BFA, #EC4899, #F9A8D4)",
+        "glow": "rgba(236, 72, 153, 0.42)",
+        "border": "rgba(216, 180, 254, 0.28)",
+    },
+    "Emerald Matrix": {
+        "background": "#06140E",
+        "sidebar": "#0A2118",
+        "surface": "#10291F",
+        "text": "#ECFDF5",
+        "muted": "#A7F3D0",
+        "accent_start": "#059669",
+        "accent_end": "#0D9488",
+        "title_gradient": "linear-gradient(90deg, #34D399, #0D9488, #A3E635)",
+        "glow": "rgba(13, 148, 136, 0.42)",
+        "border": "rgba(52, 211, 153, 0.28)",
+    },
+    "Solar Sunset": {
+        "background": "#180E0B",
+        "sidebar": "#24130F",
+        "surface": "#321A14",
+        "text": "#FFF7ED",
+        "muted": "#FDBA74",
+        "accent_start": "#EA580C",
+        "accent_end": "#E11D48",
+        "title_gradient": "linear-gradient(90deg, #FDBA74, #F97316, #FB7185)",
+        "glow": "rgba(225, 29, 72, 0.42)",
+        "border": "rgba(251, 146, 60, 0.3)",
+    },
+    "Classic Light": {
+        "background": "#F8FAFC",
+        "sidebar": "#E2E8F0",
+        "surface": "#FFFFFF",
+        "text": "#0F172A",
+        "muted": "#475569",
+        "accent_start": "#2563EB",
+        "accent_end": "#4F46E5",
+        "title_gradient": "linear-gradient(90deg, #2563EB, #4F46E5, #7C3AED)",
+        "glow": "rgba(79, 70, 229, 0.3)",
+        "border": "rgba(71, 85, 105, 0.28)",
+    },
+}
+
+selected_theme = st.sidebar.selectbox(
+    "🎨 Color Theme",
+    [
+        "Cyber Cyan (Default)",
+        "Neon Synthwave",
+        "Emerald Matrix",
+        "Solar Sunset",
+        "Classic Light",
+    ],
+    key="app_theme",
+)
+theme = THEMES[selected_theme]
+
 st.sidebar.title("🧮 OmniMath")
 st.sidebar.caption("A focused workspace for solving, graphing, and practicing math.")
 st.sidebar.subheader("🧭 Workspace")
@@ -5244,7 +5320,7 @@ st.markdown(
         padding-top: 2rem;
         padding-bottom: 3rem;
     }
-    h1, h2, h3, h4, label, [data-testid="stMarkdownContainer"] {
+    h1, h2, h3, h4, label {
         color: var(--omni-text);
     }
     h1, h2, h3 {
@@ -5335,6 +5411,70 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+theme_css = """
+<style>
+.stApp, [data-testid="stAppViewContainer"] {
+    background: __BACKGROUND__ !important;
+}
+section[data-testid="stSidebar"],
+section[data-testid="stSidebar"] > div {
+    background: linear-gradient(180deg, __SIDEBAR__ 0%, __BACKGROUND__ 100%) !important;
+    color: __TEXT__ !important;
+    border-color: __BORDER__ !important;
+}
+[data-testid="stAppViewContainer"] :is(p, span, label, h1, h2, h3, h4, li, summary, small, strong, em):not(pre *):not(code *):not([data-testid="stCodeBlock"] *):not([data-testid="stLatex"] *):not(.katex *):not(.MathJax *) {
+    color: __TEXT__;
+}
+[data-testid="stSidebar"] :is(p, span, label, h1, h2, h3, h4, li, summary, small, strong, em) {
+    color: __TEXT__;
+}
+[data-testid="stCaptionContainer"] {
+    color: __MUTED__ !important;
+}
+h1 {
+    background: __TITLE_GRADIENT__ !important;
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+}
+button[data-testid="stBaseButton-secondary"],
+button[data-testid="stBaseButton-primary"],
+div[data-testid="stDownloadButton"] button,
+div[data-testid="stFormSubmitButton"] button,
+div.stButton > button[data-testid="stBaseButton-secondary"],
+div.stButton > button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(135deg, __ACCENT_START__, __ACCENT_END__) !important;
+    color: #FFFFFF !important;
+    border: 1px solid __BORDER__ !important;
+    border-radius: 10px !important;
+    transition: transform 160ms ease, box-shadow 160ms ease !important;
+}
+button[data-testid="stBaseButton-secondary"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+div[data-testid="stDownloadButton"] button:hover,
+div[data-testid="stFormSubmitButton"] button:hover {
+    box-shadow: 0 0 20px __GLOW__ !important;
+    transform: translateY(-1px) !important;
+}
+div.stButton > button:not([kind="primary"]) {
+    background: linear-gradient(135deg, __ACCENT_START__, __ACCENT_END__) !important;
+    color: #FFFFFF !important;
+}
+[data-testid="stAppViewContainer"] {
+    --omni-bg: __BACKGROUND__;
+    --omni-surface: __SURFACE__;
+    --omni-text: __TEXT__;
+    --omni-muted: __MUTED__;
+    --omni-accent: __ACCENT_START__;
+    --omni-cyan: __ACCENT_END__;
+    --omni-teal: __ACCENT_END__;
+    --omni-border: __BORDER__;
+}
+</style>
+"""
+for token, color in theme.items():
+    theme_css = theme_css.replace(f"__{token.upper()}__", color)
+st.markdown(theme_css, unsafe_allow_html=True)
 
 initialize_shareable_state()
 
