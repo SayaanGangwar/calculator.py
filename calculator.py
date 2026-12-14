@@ -317,6 +317,59 @@ def parse_homework_expression(text: str):
     return value, "expression", None
 
 
+def _matrix_result_latex(operation, matrix, result):
+    matrix_latex = sp.latex(matrix)
+    if operation == "det":
+        return rf"\det\left({matrix_latex}\right) = {sp.latex(result)}"
+    if operation == "inv":
+        return rf"\left({matrix_latex}\right)^{{-1}} = {sp.latex(result)}"
+    if operation == "rref":
+        reduced_matrix, pivot_columns = result
+        pivot_latex = r",\ ".join(str(column + 1) for column in pivot_columns)
+        return (
+            rf"\operatorname{{rref}}\left({matrix_latex}\right) = "
+            rf"{sp.latex(reduced_matrix)},\quad "
+            rf"\text{{pivot columns}} = \{{{pivot_latex}\}}"
+        )
+
+    return _eigenvects_latex(result)
+
+
+def _eigenvects_latex(result):
+    eigenvalue_lines = []
+    for eigenvalue, multiplicity, eigenvectors in result:
+        eigenvalue_latex = sp.latex(eigenvalue)
+        basis_latex = r",\ ".join(sp.latex(vector) for vector in eigenvectors)
+        eigenvalue_lines.extend(
+            [
+                rf"\lambda = {eigenvalue_latex},\quad "
+                rf"\text{{multiplicity}} = {multiplicity}",
+                rf"E_{{{eigenvalue_latex}}} = "
+                rf"\operatorname{{span}}\left\{{{basis_latex}\right\}}",
+            ]
+        )
+    return r"\begin{aligned}" + r" \\ ".join(eigenvalue_lines) + r"\end{aligned}"
+
+
+def _is_eigenvects_result(value):
+    return isinstance(value, list) and bool(value) and all(
+        isinstance(item, tuple)
+        and len(item) == 3
+        and isinstance(item[2], list)
+        and all(isinstance(vector, sp.MatrixBase) for vector in item[2])
+        for item in value
+    )
+
+
+def _rref_result_latex(value):
+    reduced_matrix, pivot_columns = value
+    pivot_latex = r",\ ".join(str(column + 1) for column in pivot_columns)
+    return (
+        rf"\operatorname{{rref}} = {sp.latex(reduced_matrix)},\quad "
+        rf"\text{{pivot columns}} = \{{{pivot_latex}\}}"
+    )
+
+
 AI_AGENT_SYSTEM_PROMPT = """You are OmniMath's math tutor. Interpret the user's natural-language
 math question, translate it into exact mathematics, and give a clear, friendly human
 explanation in numbered steps that a student can follow. Use $ ... $ for inline math
@@ -510,6 +563,15 @@ def _evaluate_agent_expression(expression_text: str):
 
 
 def _agent_result_latex(value) -> str:
+    if _is_eigenvects_result(value):
+        return _eigenvects_latex(value)
+    if (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and isinstance(value[0], sp.MatrixBase)
+        and isinstance(value[1], tuple)
+    ):
+        return _rref_result_latex(value)
     if isinstance(value, (list, tuple)):
         solutions = []
         for solution in value:
@@ -1873,14 +1935,14 @@ def render_strategy_plot(plot_spec):
             )
 
         fig, ax = plt.subplots(figsize=(8, 5), dpi=180)
-        background = "#0E1117"
-        foreground = "#F0F6FC"
-        axes_background = "#161B22"
+        background = "#0B0F19"
+        foreground = "#F8FAFC"
+        axes_background = "#131A2B"
         fig.patch.set_facecolor(background)
         ax.set_facecolor(axes_background)
         ax.tick_params(colors=foreground, labelsize=9)
         for spine in ax.spines.values():
-            spine.set_color("#30363D")
+            spine.set_color("#334155")
 
         y_values = []
         for expression, x_min, x_max, label, color, style in curve_data:
@@ -2004,11 +2066,11 @@ def render_strategy_plot(plot_spec):
         else:
             ax.set_ylim(-5, 5)
 
-        ax.axhline(0, color="#9DA7B3", linewidth=1, alpha=0.8, zorder=1)
-        ax.axvline(0, color="#9DA7B3", linewidth=1, alpha=0.8, zorder=1)
+        ax.axhline(0, color="#A8B3C7", linewidth=1, alpha=0.8, zorder=1)
+        ax.axvline(0, color="#A8B3C7", linewidth=1, alpha=0.8, zorder=1)
         ax.grid(
             plot_spec.get("grid", True) is not False,
-            color="#30363D",
+            color="#334155",
             linestyle=":",
             linewidth=0.7,
             alpha=0.45,
@@ -2028,7 +2090,7 @@ def render_strategy_plot(plot_spec):
             color=foreground,
         )
         if any(curve[3] for curve in curve_data):
-            legend = ax.legend(facecolor=axes_background, edgecolor="#30363D")
+            legend = ax.legend(facecolor=axes_background, edgecolor="#334155")
             for text in legend.get_texts():
                 text.set_color(foreground)
         fig.tight_layout()
@@ -3411,14 +3473,14 @@ def render_plot(expressions, labels, x_min=-10.0, x_max=10.0, points=None, title
         return
 
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    background = "#0E1117"
-    axes_background = "#161B22"
-    foreground = "#F0F6FC"
+    background = "#0B0F19"
+    axes_background = "#131A2B"
+    foreground = "#F8FAFC"
     fig.patch.set_facecolor(background)
     ax.set_facecolor(axes_background)
     ax.tick_params(colors=foreground, labelsize=9)
     for spine in ax.spines.values():
-        spine.set_color("#30363D")
+        spine.set_color("#334155")
     x_vals = np.linspace(x_min, x_max, 600)
 
     colors = ["#38BDF8", "#818CF8", "#34D399", "#FBBF24", "#F472B6"]
@@ -3453,16 +3515,16 @@ def render_plot(expressions, labels, x_min=-10.0, x_max=10.0, points=None, title
                 color=foreground,
             )
 
-    ax.axhline(0, color="#9DA7B3", linewidth=1)
-    ax.axvline(0, color="#9DA7B3", linewidth=1)
-    ax.grid(True, linestyle="--", color="#30363D", alpha=0.8)
+    ax.axhline(0, color="#A8B3C7", linewidth=1)
+    ax.axvline(0, color="#A8B3C7", linewidth=1)
+    ax.grid(True, linestyle="--", color="#334155", alpha=0.8)
     ax.set_title(title, color=foreground)
     ax.set_xlabel("x", color=foreground)
     ax.set_ylabel("y", color=foreground)
     if labels:
         ax.legend(
             facecolor=axes_background,
-            edgecolor="#30363D",
+            edgecolor="#334155",
             labelcolor=foreground,
         )
     plt.tight_layout()
@@ -4127,9 +4189,14 @@ def _handle_universal_query(raw_query: str):
         val, u1, u2 = float(conv_match.group(1)), conv_match.group(2), conv_match.group(3)
         res = convert_units(val, u1, u2)
         if res is not None:
-            st.success(f"**{val} {u1} = {res:.6g} {u2}**")
-            record_solution_answer(f"{val} {u1} = {res:.6g} {u2}")
-            record_solution_steps([f"Convert {val} {u1} to {res:.6g} {u2}."])
+            result_latex = (
+                rf"{val:g}\,\mathrm{{{u1}}} = {res:.6g}\,\mathrm{{{u2}}}"
+            )
+            st.latex(result_latex)
+            record_solution_answer(result_latex)
+            record_solution_steps(
+                [f"Convert {val:g} {u1} to {res:.6g} {u2}."]
+            )
             return
         st.warning("Those units are incompatible or not recognized.")
         return
@@ -4341,8 +4408,9 @@ def _handle_universal_query(raw_query: str):
             else:
                 result = matrix.rref()
                 st.subheader("Reduced Row Echelon Form")
-            st.write(result)
-            record_solution_answer(str(result))
+            result_latex = _matrix_result_latex(operation, matrix, result)
+            st.latex(result_latex)
+            record_solution_answer(result_latex)
             show_steps(
                 "Show Step-by-Step Solution",
                 [f"Input matrix: {sp.latex(matrix)}", f"Apply the {operation} operation to the matrix."],
@@ -4371,10 +4439,22 @@ def _handle_universal_query(raw_query: str):
                 "Population standard deviation": statistics.pstdev(values),
             }
             st.subheader("Statistics")
+            result_lines = []
             for label, value in results.items():
-                st.write(f"**{label}:** {value}")
+                value_latex = (
+                    rf"\text{{{value}}}"
+                    if isinstance(value, str)
+                    else sp.latex(value)
+                )
+                result_lines.append(rf"\text{{{label}}} &= {value_latex}")
+            result_latex = (
+                r"\begin{aligned}"
+                + r" \\ ".join(result_lines)
+                + r"\end{aligned}"
+            )
+            st.latex(result_latex)
             record_solution_answer(
-                "\n".join(f"{label}: {value}" for label, value in results.items())
+                result_latex
             )
             show_steps(
                 "Show Step-by-Step Solution",
@@ -4395,12 +4475,21 @@ def _handle_universal_query(raw_query: str):
                 raise ValueError("An integer is required.")
             value = int(parsed_value)
             result = sp.factorint(value)
+            result_latex = sp.latex(
+                sp.prod(
+                    sp.Integer(prime) ** exponent
+                    for prime, exponent in result.items()
+                )
+            )
             st.subheader("Prime Factorization")
-            st.write(result)
-            record_solution_answer(str(result))
+            st.latex(result_latex)
+            record_solution_answer(result_latex)
             show_steps(
                 "Show Step-by-Step Solution",
-                [f"Factor {value} into prime powers.", f"Prime factorization: {result}"],
+                [
+                    f"Factor {value} into prime powers.",
+                    "Write the result as a product of prime powers.",
+                ],
             )
         except (ValueError, TypeError):
             st.warning("Enter an integer to factor, for example `prime factors 360`.")
@@ -4416,8 +4505,9 @@ def _handle_universal_query(raw_query: str):
             numbers = [int(value) for value in parsed_numbers]
             result = sp.gcd(*numbers) if operation.lower() == "gcd" else sp.lcm(*numbers)
             st.subheader(operation.upper())
-            st.write(result)
-            record_solution_answer(str(result))
+            result_latex = sp.latex(result)
+            st.latex(result_latex)
+            record_solution_answer(result_latex)
             show_steps(
                 "Show Step-by-Step Solution",
                 [f"Apply {operation.upper()} to {numbers}.", f"Result: {result}"],
@@ -4459,9 +4549,12 @@ def _handle_universal_query(raw_query: str):
             preferred = [x, y, z, t, n]
             var = next((v for v in preferred if v in vars_in_eq), vars_in_eq[0] if vars_in_eq else x)
             sols = sp.solve(eq, var)
+            solution_latex = (
+                rf"{sp.latex(var)} \in {sp.latex(sp.FiniteSet(*sols))}"
+            )
             st.subheader("Equation Solution")
-            st.latex(sp.latex(eq) + r" \implies " + sp.latex(var) + " = " + sp.latex(sols))
-            record_solution_answer(f"{sp.latex(var)} = {sp.latex(sols)}")
+            st.latex(sp.latex(eq) + r" \implies " + solution_latex)
+            record_solution_answer(solution_latex)
             moved = sp.expand(lhs - rhs)
             factored = sp.factor(moved)
             steps = [
@@ -4470,7 +4563,7 @@ def _handle_universal_query(raw_query: str):
                 "Factor the left-hand side.",
                 sp.latex(factored) + " = 0",
                 "Set each factor equal to zero and solve for the variable.",
-                sp.latex(var) + " = " + sp.latex(sols),
+                solution_latex,
             ]
             record_solution_steps(steps)
             with st.expander("Step-by-Step Explanation", expanded=True):
@@ -4962,7 +5055,7 @@ def offline_calculator_html():
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
-body { background: #0E1117; color: #F0F6FC; font-family: sans-serif; }
+body { background: #0B0F19; color: #F8FAFC; font-family: sans-serif; }
 #loading { padding: 2rem; text-align: center; }
 </style>
 </head>
@@ -4977,10 +5070,10 @@ mount({
   requirements: ["sympy", "numpy", "plotly", "pandas", "matplotlib", "pillow", "pytesseract"],
   streamlitConfig: {
     "theme.base": "dark",
-    "theme.primaryColor": "#6366F1",
-    "theme.backgroundColor": "#0E1117",
-    "theme.secondaryBackgroundColor": "#161B22",
-    "theme.textColor": "#F0F6FC",
+    "theme.primaryColor": "#38BDF8",
+    "theme.backgroundColor": "#0B0F19",
+    "theme.secondaryBackgroundColor": "#131A2B",
+    "theme.textColor": "#F8FAFC",
     "theme.font": "sans serif",
     "client.toolbarMode": "viewer"
   }
@@ -4993,16 +5086,16 @@ mount({
 
 
 theme_colors = {
-    "background": "#0E1117",
-    "foreground": "#F0F6FC",
-    "surface": "#161B22",
+    "background": "#0B0F19",
+    "foreground": "#F8FAFC",
+    "surface": "#131A2B",
     "accent": "#6366F1",
 }
 
 st.sidebar.title("🧮 OmniMath")
 st.sidebar.caption("A focused workspace for solving, graphing, and practicing math.")
 st.sidebar.subheader("🧭 Workspace")
-st.sidebar.caption("Choose a workspace tab to switch between tools.")
+st.sidebar.caption("Choose a workspace from the tabs in the main panel.")
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
 st.sidebar.subheader("🔐 API key status")
 if sys.platform == "emscripten":
@@ -5038,21 +5131,23 @@ st.markdown(
     """
     <style>
     :root {
-        --omni-bg: #0E1117;
-        --omni-surface: #161B22;
-        --omni-text: #F0F6FC;
-        --omni-muted: #9DA7B3;
+        --omni-bg: #0B0F19;
+        --omni-surface: #131A2B;
+        --omni-text: #F8FAFC;
+        --omni-muted: #A8B3C7;
         --omni-accent: #6366F1;
         --omni-cyan: #38BDF8;
-        --omni-border: #30363D;
+        --omni-teal: #06B6D4;
+        --omni-border: rgba(148, 163, 184, 0.18);
     }
     .stApp, [data-testid="stAppViewContainer"] {
         background: var(--omni-bg);
         color: var(--omni-text);
     }
     [data-testid="stSidebar"] {
-        background: #0B0F15;
-        border-right: 1px solid var(--omni-border);
+        background: linear-gradient(180deg, #101729 0%, var(--omni-bg) 70%);
+        border-right: 1px solid rgba(56, 189, 248, 0.18);
+        box-shadow: 4px 0 24px rgba(56, 189, 248, 0.04);
     }
     .block-container {
         padding-top: 2rem;
@@ -5064,16 +5159,35 @@ st.markdown(
     h1, h2, h3 {
         letter-spacing: -0.02em;
     }
+    [data-testid="stSidebar"] h1 {
+        padding-bottom: 0.7rem;
+        border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+        text-shadow: 0 0 18px rgba(56, 189, 248, 0.18);
+    }
+    [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3 {
+        color: #C7D2FE;
+    }
     [data-testid="stCaptionContainer"] {
         color: var(--omni-muted);
     }
     [data-testid="stVerticalBlockBorderWrapper"],
     [data-testid="stExpander"] {
-        border-color: var(--omni-border);
+        border-color: rgba(56, 189, 248, 0.17);
         border-radius: 12px;
     }
     [data-testid="stVerticalBlockBorderWrapper"] {
-        background: rgba(22, 27, 34, 0.62);
+        background: rgba(19, 26, 43, 0.62);
+        box-shadow: 0 0 20px rgba(99, 102, 241, 0.07),
+                    inset 0 0 14px rgba(56, 189, 248, 0.025);
+    }
+    [data-testid="stExpander"] summary {
+        background: linear-gradient(105deg, rgba(99, 102, 241, 0.12),
+                                    rgba(6, 182, 212, 0.06));
+        border-radius: 10px;
+    }
+    [data-testid="stSidebar"] [data-testid="stExpander"] {
+        margin-bottom: 0.35rem;
     }
     .stTextInput input, .stTextArea textarea, [data-baseweb="select"] > div {
         background: var(--omni-surface);
@@ -5106,9 +5220,15 @@ st.markdown(
     }
     div.stButton > button[kind="primary"],
     [data-testid="stFormSubmitButton"] > button[kind="primary"] {
-        background: var(--omni-accent);
-        border-color: var(--omni-accent);
+        background: linear-gradient(135deg, #6366F1, #06B6D4);
+        border: none;
         color: #FFFFFF;
+        box-shadow: 0 4px 16px rgba(6, 182, 212, 0.18);
+    }
+    div.stButton > button[kind="primary"]:hover,
+    [data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
+        box-shadow: 0 6px 22px rgba(6, 182, 212, 0.3);
+        transform: translateY(-1px);
     }
     [data-testid="stTabs"] [role="tab"] {
         border-radius: 8px 8px 0 0;

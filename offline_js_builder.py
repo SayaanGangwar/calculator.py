@@ -22,7 +22,7 @@ def offline_js_calculator_html() -> str:
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
-body { background: #0E1117; color: #F0F6FC; font-family: sans-serif; }
+body { background: #0B0F19; color: #F8FAFC; font-family: sans-serif; }
 #loading { padding: 2rem; text-align: center; }
 </style>
 </head>
@@ -37,10 +37,10 @@ mount({
   requirements: ["sympy", "numpy", "plotly", "pandas", "matplotlib", "pillow", "pytesseract"],
   streamlitConfig: {
     "theme.base": "dark",
-    "theme.primaryColor": "#6366F1",
-    "theme.backgroundColor": "#0E1117",
-    "theme.secondaryBackgroundColor": "#161B22",
-    "theme.textColor": "#F0F6FC",
+    "theme.primaryColor": "#38BDF8",
+    "theme.backgroundColor": "#0B0F19",
+    "theme.secondaryBackgroundColor": "#131A2B",
+    "theme.textColor": "#F8FAFC",
     "theme.font": "sans serif",
     "client.toolbarMode": "viewer"
   }
