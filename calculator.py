@@ -132,7 +132,27 @@ def show_steps(title: str, steps):
     record_solution_steps(steps)
     with st.expander(title):
         for step in steps:
-            st.write(step)
+            _render_solution_step(step)
+
+
+def _render_solution_step(step):
+    step = str(step)
+    if "$" in step or r"\(" in step or r"\[" in step:
+        st.markdown(step)
+        return
+    math_marker = re.search(
+        r"\\(?:[A-Za-z]+|[()[\]{}])|(?:[_^]\{)|(?:[A-Za-z0-9][_^][A-Za-z0-9])",
+        step,
+    )
+    if math_marker:
+        prose = step[:math_marker.start()].strip()
+        formula = step[math_marker.start():].strip()
+        if prose:
+            st.markdown(f"{prose} ${formula}$")
+        else:
+            st.latex(formula)
+        return
+    st.markdown(step)
 
 
 def record_solution_steps(steps):
@@ -262,6 +282,10 @@ def _parse_calculus_call(text: str):
     if operation in {"diff", "differentiate", "derivative"}:
         return sp.diff(source, variable), "derivative", source
     if operation in {"integrate", "integral"}:
+        if len(arguments) == 4:
+            lower = clean_and_parse(arguments[2])
+            upper = clean_and_parse(arguments[3])
+            return sp.integrate(source, (variable, lower, upper)), "integral", source
         return sp.integrate(source, variable), "integral", source
     if len(arguments) != 3:
         raise ValueError("Use limit(expression, variable, point).")
@@ -380,50 +404,614 @@ def _matrix_result_latex(operation, matrix, result):
     return _eigenvects_latex(result)
 
 
-def _matrix_solution_steps(operation, matrix, result):
-    steps = [f"Input matrix: $A = {sp.latex(matrix)}$."]
-    if operation == "det":
-        steps.append(f"Evaluate the determinant: $\\det(A) = {sp.latex(result)}$.")
-    elif operation == "inv":
-        steps.extend(
-            [
-                f"Compute the inverse: $A^{{-1}} = {sp.latex(result)}$.",
-                f"Verify it: $A A^{{-1}} = {sp.latex(matrix * result)} = I$.",
-            ]
-        )
-    elif operation == "rref":
-        reduced_matrix, pivot_columns = result
-        pivot_numbers = ", ".join(str(column + 1) for column in pivot_columns)
-        steps.append(
-            f"Reduce $A$ to reduced row-echelon form: "
-            f"${sp.latex(matrix)} \\longrightarrow {sp.latex(reduced_matrix)}$."
-        )
-        if pivot_numbers:
-            steps.append(f"Pivot columns (1-indexed): ${pivot_numbers}$.")
-        else:
-            steps.append("There are no pivot columns.")
-    else:
-        eigenvalue_symbol = sp.Symbol("lambda")
-        characteristic_polynomial = sp.factor(
-            (matrix - eigenvalue_symbol * sp.eye(matrix.rows)).det()
-        )
-        steps.append(
-            "Find the eigenvalues from the characteristic equation: "
-            f"$\\det(A - \\lambda I) = "
-            f"{sp.latex(characteristic_polynomial)} = 0$."
-        )
-        for index, (eigenvalue, multiplicity, eigenvectors) in enumerate(result, 1):
-            eigenvalue_latex = sp.latex(eigenvalue)
-            steps.append(
-                f"For $\\lambda_{{{index}}} = {eigenvalue_latex}$ "
-                f"(algebraic multiplicity {multiplicity}), solve "
-                "$(A - \\lambda_i I)\\mathbf{v} = \\mathbf{0}$."
-            )
-            for vector in eigenvectors:
+def build_human_steps(operation, expr, result):
+    """Build readable, math-delimited derivation steps for a calculator operation."""
+    context = expr if isinstance(expr, dict) else {"expression": expr}
+    source = context.get("expression", expr)
+    operation = operation.lower()
+
+    def math(value):
+        return f"${sp.latex(value)}$"
+
+    if operation in {"det", "inv", "eigen", "rref"}:
+        matrix = source
+        steps = [f"Start with $A = {sp.latex(matrix)}$."]
+        if operation == "det":
+            if matrix.rows == 1:
+                steps.append(f"For a $1 \\times 1$ matrix, $\\det(A) = {sp.latex(result)}$.")
+            else:
+                cofactor_terms = []
+                for column in range(matrix.cols):
+                    minor = matrix.minor_submatrix(0, column)
+                    cofactor_terms.append(
+                        (-1) ** column * matrix[0, column] * minor.det()
+                    )
+                expansion = sp.Add(*cofactor_terms, evaluate=False)
                 steps.append(
-                    f"An eigenvector is $\\mathbf{{v}} = {sp.latex(vector)}$."
+                    "Expand along the first row using cofactors: "
+                    f"$\\det(A) = {sp.latex(expansion)}$."
                 )
-    return steps
+                steps.append(f"Evaluate the minors and simplify: $\\det(A) = {sp.latex(result)}$.")
+        elif operation == "inv":
+            determinant = matrix.det()
+            adjugate = matrix.adjugate()
+            steps.extend(
+                [
+                    f"Compute the determinant: $\\det(A) = {sp.latex(determinant)}$.",
+                    "Use $A^{-1} = \\dfrac{\\operatorname{adj}(A)}{\\det(A)}$: "
+                    f"$A^{{-1}} = {sp.latex(adjugate)} / {sp.latex(determinant)}"
+                    f" = {sp.latex(result)}$.",
+                    f"Check the result: $A A^{{-1}} = {sp.latex(matrix * result)} = I$.",
+                ]
+            )
+        elif operation == "rref":
+            reduced_matrix, pivot_columns = result
+            work = matrix.as_mutable()
+            pivot_row = 0
+            for column in range(work.cols):
+                if pivot_row >= work.rows:
+                    break
+                pivot = next(
+                    (
+                        row
+                        for row in range(pivot_row, work.rows)
+                        if work[row, column] != 0
+                    ),
+                    None,
+                )
+                if pivot is None:
+                    continue
+                if pivot != pivot_row:
+                    work.row_swap(pivot, pivot_row)
+                    steps.append(
+                        f"Swap rows: $R_{{{pivot + 1}}} \\leftrightarrow "
+                        f"R_{{{pivot_row + 1}}}$."
+                    )
+                pivot_value = work[pivot_row, column]
+                if pivot_value != 1:
+                    work.row_op(
+                        pivot_row,
+                        lambda value, _: sp.simplify(value / pivot_value),
+                    )
+                    steps.append(
+                        f"Normalize the pivot: "
+                        f"$R_{{{pivot_row + 1}}} \\gets "
+                        f"{sp.latex(1 / pivot_value)} R_{{{pivot_row + 1}}}$."
+                    )
+                for row in range(work.rows):
+                    if row == pivot_row or work[row, column] == 0:
+                        continue
+                    factor = work[row, column]
+                    work.row_op(
+                        row,
+                        lambda value, index: sp.simplify(
+                            value - factor * work[pivot_row, index]
+                        ),
+                    )
+                    steps.append(
+                        f"Eliminate the entry above or below the pivot: "
+                        f"$R_{{{row + 1}}} \\gets R_{{{row + 1}}} - "
+                        f"{sp.latex(factor)} R_{{{pivot_row + 1}}}$."
+                    )
+                pivot_row += 1
+            steps.append(f"The reduced row-echelon form is $\\operatorname{{rref}}(A) = {sp.latex(reduced_matrix)}$.")
+            if pivot_columns:
+                steps.append(
+                    "Pivot columns (1-indexed): "
+                    + math(sp.Tuple(*(column + 1 for column in pivot_columns)))
+                    + "."
+                )
+        else:
+            eigenvalue_symbol = sp.Symbol("lambda")
+            characteristic_polynomial = sp.factor(
+                (matrix - eigenvalue_symbol * sp.eye(matrix.rows)).det()
+            )
+            steps.append(
+                "Solve the characteristic equation "
+                f"$\\det(A - \\lambda I) = "
+                f"{sp.latex(characteristic_polynomial)} = 0$."
+            )
+            for index, (eigenvalue, multiplicity, eigenvectors) in enumerate(result, 1):
+                steps.append(
+                    f"For $\\lambda_{{{index}}} = {sp.latex(eigenvalue)}$ "
+                    f"(multiplicity {multiplicity}), solve "
+                    "$(A - \\lambda_i I)\\mathbf{v} = \\mathbf{0}$."
+                )
+                for vector in eigenvectors:
+                    steps.append(
+                        f"An eigenvector is "
+                        f"$\\mathbf{{v}} = {sp.latex(vector)}$."
+                    )
+        return steps
+
+    if operation in {"diff", "derivative", "differentiate"}:
+        variable = context.get("variable", x)
+        steps = [f"Differentiate $f = {sp.latex(source)}$ with respect to ${sp.latex(variable)}$."]
+        terms = source.args if isinstance(source, sp.Add) else (source,)
+        if len(terms) > 1:
+            steps.append("Apply linearity and differentiate each term separately.")
+        for term in terms:
+            numerator, denominator = sp.fraction(sp.cancel(term))
+            if denominator != 1 and denominator.has(variable):
+                rule = "Use the quotient rule."
+                intermediate = (
+                    f"\\frac{{({sp.latex(sp.diff(numerator, variable))})"
+                    f"({sp.latex(denominator)}) - "
+                    f"({sp.latex(numerator)})"
+                    f"({sp.latex(sp.diff(denominator, variable))})}}"
+                    f"{{({sp.latex(denominator)})^2}}"
+                )
+            else:
+                dependent_factors = [
+                    factor
+                    for factor in sp.Mul.make_args(term)
+                    if factor.has(variable)
+                ]
+                if isinstance(term, sp.Mul) and len(dependent_factors) > 1:
+                    rule = "Use the product rule."
+                    products = []
+                    factors = sp.Mul.make_args(term)
+                    for index, factor in enumerate(factors):
+                        if factor.has(variable):
+                            products.append(
+                                sp.Mul(
+                                    *(factors[:index] + (sp.diff(factor, variable),) + factors[index + 1:]),
+                                    evaluate=False,
+                                )
+                            )
+                    intermediate = sp.latex(sp.Add(*products, evaluate=False))
+                elif isinstance(term, sp.Mul) and dependent_factors:
+                    rule = (
+                        "Factor out constants, then apply the derivative rule "
+                        "to the variable-dependent factor."
+                    )
+                    intermediate = sp.latex(sp.diff(term, variable))
+                elif isinstance(term, sp.Pow) and term.base.has(variable):
+                    if term.base == variable and not term.exp.has(variable):
+                        rule = "Use the power rule."
+                    else:
+                        rule = "Use the chain rule, differentiating the outer power and inner expression."
+                    intermediate = sp.latex(sp.diff(term, variable))
+                elif term.is_Function and term.has(variable):
+                    rule = "Use the chain rule: differentiate the outer function, then multiply by the inner derivative."
+                    intermediate = sp.latex(sp.diff(term, variable))
+                elif sp.diff(term, variable) == 0:
+                    rule = "Use the constant rule."
+                    intermediate = "0"
+                else:
+                    rule = "Apply the applicable derivative rule."
+                    intermediate = sp.latex(sp.diff(term, variable))
+            steps.append(
+                f"{rule} For ${sp.latex(term)}$, this gives "
+                f"${intermediate}$."
+            )
+        steps.append(
+            f"Combine terms and simplify: "
+            f"$\\frac{{d}}{{d{sp.latex(variable)}}}"
+            f"\\left({sp.latex(source)}\\right) = {sp.latex(result)}$."
+        )
+        return steps
+
+    if operation in {"integrate", "integral"}:
+        variable = context.get("variable", x)
+        bounds = context.get("bounds")
+        terms = source.args if isinstance(source, sp.Add) else (source,)
+        if len(terms) > 1:
+            steps = ["Use linearity to integrate term by term."]
+        else:
+            steps = []
+        for term in terms:
+            coefficient, dependent = term.as_independent(variable, as_Add=False)
+            antiderivative = sp.integrate(term, variable)
+            substitution = None
+            for factor in sp.Mul.make_args(term):
+                if not factor.is_Function or not factor.args:
+                    continue
+                inner = factor.args[0]
+                inner_derivative = sp.diff(inner, variable)
+                if inner_derivative == 0:
+                    continue
+                outside_factor = sp.simplify(
+                    term / (factor * inner_derivative)
+                )
+                if not outside_factor.has(variable):
+                    substitution = (inner, inner_derivative, factor, outside_factor)
+                    break
+            if substitution:
+                inner, inner_derivative, outer_function, outside_factor = substitution
+                substitution_symbol = sp.Symbol("u")
+                function_of_substitution = outer_function.func(substitution_symbol)
+                steps.append(
+                    f"Use substitution $u = {sp.latex(inner)}$, so "
+                    f"$du = {sp.latex(inner_derivative)}\\,d{sp.latex(variable)}$."
+                )
+                steps.append(
+                    f"Rewrite the integral in terms of $u$: "
+                    f"$\\int {sp.latex(term)}\\,d{sp.latex(variable)}"
+                    f" = {sp.latex(outside_factor)}"
+                    f"\\int {sp.latex(function_of_substitution)}\\,du"
+                    f" = {sp.latex(antiderivative)}$."
+                )
+            elif coefficient != 1 and dependent != 1:
+                steps.append(
+                    f"Factor out the constant ${sp.latex(coefficient)}$ and integrate "
+                    f"${sp.latex(dependent)}$."
+                )
+            elif isinstance(dependent, sp.Pow) and dependent.base == variable:
+                steps.append(
+                    "Apply the power antiderivative rule: increase the exponent by one "
+                    "and divide by the new exponent."
+                )
+            else:
+                steps.append(f"Apply the standard antiderivative rule to ${sp.latex(term)}$.")
+            steps.append(
+                f"$\\int {sp.latex(term)}\\,d{sp.latex(variable)}"
+                f" = {sp.latex(antiderivative)}$."
+            )
+        if bounds is not None:
+            lower, upper = bounds
+            antiderivative = sp.integrate(source, variable)
+            upper_value = sp.simplify(antiderivative.subs(variable, upper))
+            lower_value = sp.simplify(antiderivative.subs(variable, lower))
+            steps.append(
+                f"Evaluate the antiderivative at the bounds: "
+                f"$F({sp.latex(upper)}) - F({sp.latex(lower)})"
+                f" = {sp.latex(upper_value)} - {sp.latex(lower_value)}"
+                f" = {sp.latex(result)}$."
+            )
+        else:
+            steps.append(
+                f"Add the constant of integration: "
+                f"$\\int {sp.latex(source)}\\,d{sp.latex(variable)}"
+                f" = {sp.latex(result)} + C$."
+            )
+        return steps
+
+    if operation == "limit":
+        variable = context.get("variable", x)
+        point = context.get("point", 0)
+        direct_value = sp.simplify(source.subs(variable, point))
+        steps = [
+            f"Substitute ${sp.latex(variable)} = {sp.latex(point)}$ into "
+            f"${sp.latex(source)}$ to check the form."
+        ]
+        numerator, denominator = sp.fraction(sp.together(source))
+        indeterminate = (
+            denominator != 1
+            and sp.simplify(numerator.subs(variable, point)) == 0
+            and sp.simplify(denominator.subs(variable, point)) == 0
+        )
+        if indeterminate:
+            cancelled = sp.cancel(source)
+            if cancelled != source:
+                steps.append(
+                    f"Cancel the common factor: "
+                    f"${sp.latex(source)} = {sp.latex(cancelled)}$."
+                )
+                steps.append(
+                    f"Substitute into the simplified expression: "
+                    f"$\\lim_{{{sp.latex(variable)}\\to {sp.latex(point)}}}"
+                    f"{sp.latex(cancelled)} = {sp.latex(result)}$."
+                )
+            else:
+                derivative_quotient = (
+                    sp.diff(numerator, variable),
+                    sp.diff(denominator, variable),
+                )
+                steps.append(
+                    "The substitution gives $0/0$. Apply L'Hôpital's rule: "
+                    f"$\\lim_{{{sp.latex(variable)}\\to {sp.latex(point)}}}"
+                    f"\\frac{{{sp.latex(numerator)}}}{{{sp.latex(denominator)}}}"
+                    f" = \\lim_{{{sp.latex(variable)}\\to {sp.latex(point)}}}"
+                    f"\\frac{{{sp.latex(derivative_quotient[0])}}}"
+                    f"{{{sp.latex(derivative_quotient[1])}}}$."
+                )
+        elif direct_value not in (sp.nan, sp.zoo, -sp.oo, sp.oo):
+            steps.append(f"Direct substitution gives ${sp.latex(direct_value)}$.")
+        steps.append(
+            f"Therefore, $\\lim_{{{sp.latex(variable)}\\to {sp.latex(point)}}}"
+            f"{sp.latex(source)} = {sp.latex(result)}$."
+        )
+        return steps
+
+    if operation == "series":
+        variable = context.get("variable", x)
+        center = context.get("center", 0)
+        order = context.get("order", 6)
+        degree = max(int(order) - 1, 0)
+        steps = [
+            "Use the Taylor formula "
+            f"$f({sp.latex(variable)}) = \\sum_{{n=0}}^{{{degree}}}"
+            f"\\frac{{f^{{(n)}}({sp.latex(center)})}}{{n!}}"
+            f"({sp.latex(variable)} - {sp.latex(center)})^n$."
+        ]
+        terms = []
+        for index in range(degree + 1):
+            derivative_value = sp.diff(source, variable, index).subs(variable, center)
+            term = sp.simplify(
+                derivative_value
+                * (variable - center) ** index
+                / sp.factorial(index)
+            )
+            terms.append(term)
+            steps.append(
+                f"Term $n={index}$: "
+                f"$\\frac{{f^{{({index})}}({sp.latex(center)})}}{{{index}!}}"
+                f"({sp.latex(variable)}-{sp.latex(center)})^{{{index}}}"
+                f" = {sp.latex(term)}$."
+            )
+        steps.append(
+            f"Combine the terms: ${sp.latex(sp.Add(*terms))}$; "
+            f"the requested series is ${sp.latex(result)}$."
+        )
+        return steps
+
+    if operation == "apart":
+        variable = context.get(
+            "variable",
+            next(iter(sorted(source.free_symbols, key=str)), x),
+        )
+        numerator, denominator = sp.fraction(sp.together(source))
+        rational_part = source
+        steps = [f"Rewrite the expression as a rational function: ${sp.latex(source)}$."]
+        if denominator != 1 and source.is_rational_function(variable):
+            numerator_poly = sp.Poly(numerator, variable)
+            denominator_poly = sp.Poly(denominator, variable)
+            if numerator_poly.degree() >= denominator_poly.degree():
+                quotient, remainder = sp.div(numerator_poly, denominator_poly)
+                rational_part = remainder.as_expr() / denominator
+                steps.append(
+                    "Perform polynomial long division first: "
+                    f"${sp.latex(numerator)} = "
+                    f"({sp.latex(quotient.as_expr())})({sp.latex(denominator)})"
+                    f" + {sp.latex(remainder.as_expr())}$."
+                )
+                steps.append(
+                    f"Thus the rational part to decompose is "
+                    f"${sp.latex(rational_part)}$."
+                )
+            factors = sp.factor_list(denominator, variable)[1]
+            coefficients = []
+            partial_terms = []
+            coefficient_index = 0
+            used_names = {str(symbol) for symbol in source.free_symbols}
+            for factor, exponent in factors:
+                factor_degree = sp.Poly(factor, variable).degree()
+                for denominator_power in range(1, exponent + 1):
+                    numerator_coefficients = []
+                    for degree in range(factor_degree):
+                        if coefficient_index < 26:
+                            name = chr(ord("A") + coefficient_index)
+                        else:
+                            name = f"C_{coefficient_index + 1}"
+                        while name in used_names:
+                            name = f"C_{coefficient_index + 1}"
+                            coefficient_index += 1
+                        coefficient = sp.Symbol(name)
+                        used_names.add(name)
+                        coefficient_index += 1
+                        numerator_coefficients.append(coefficient)
+                    coefficients.extend(numerator_coefficients)
+                    partial_numerator = sum(
+                        coefficient * variable**degree
+                        for degree, coefficient in enumerate(numerator_coefficients)
+                    )
+                    partial_terms.append(partial_numerator / factor**denominator_power)
+            if partial_terms:
+                setup = sp.Add(*partial_terms, evaluate=False)
+                steps.append(
+                    "Set up partial fractions with unknown constants: "
+                    f"${sp.latex(rational_part)} = {sp.latex(setup)}$."
+                )
+                identity_numerator = sp.together(rational_part - setup).as_numer_denom()[0]
+                equations = sp.Poly(identity_numerator, variable).all_coeffs()
+                constant_solutions = sp.solve(equations, coefficients, dict=True)
+                if constant_solutions:
+                    assignments = ",\\quad ".join(
+                        f"{sp.latex(coefficient)} = "
+                        f"{sp.latex(constant_solutions[0][coefficient])}"
+                        for coefficient in coefficients
+                        if coefficient in constant_solutions[0]
+                    )
+                    if assignments:
+                        steps.append(
+                            "Equate coefficients and solve for the constants: "
+                            f"${assignments}$."
+                        )
+        elif denominator == 1:
+            steps.append("The input is a polynomial, so no fractional terms are needed.")
+        else:
+            steps.append("The expression is not a rational function in the selected variable.")
+        steps.append(f"The partial-fraction decomposition is ${sp.latex(result)}$.")
+        return steps
+
+    if operation == "factor":
+        variables = sorted(source.free_symbols, key=str)
+        grouped = sp.collect(source, variables[0]) if variables else source
+        steps = [f"Start with ${sp.latex(source)}$."]
+        if grouped != source:
+            steps.append(f"Group like powers: ${sp.latex(grouped)}$.")
+        if variables and source.is_polynomial(*variables):
+            coefficient, factors = sp.factor_list(source)
+        else:
+            coefficient, factors = sp.S.One, []
+        if factors:
+            factorized = sp.Mul(
+                coefficient,
+                *(factor**power for factor, power in factors),
+            )
+            steps.append(f"Factor the grouped expression: ${sp.latex(factorized)}$.")
+        steps.append(f"Factored form: ${sp.latex(result)}$.")
+        return steps
+
+    if operation == "expand":
+        distributed = sp.expand_mul(source)
+        steps = [f"Start with ${sp.latex(source)}$."]
+        if distributed != source:
+            steps.append(f"Distribute products (FOIL where applicable): ${sp.latex(distributed)}$.")
+        steps.append(f"Combine like terms: ${sp.latex(result)}$.")
+        return steps
+
+    if operation == "simplify":
+        steps = [f"Start with ${sp.latex(source)}$."]
+        candidates = (
+            ("Combine fractions and cancel common factors", sp.cancel(sp.together(source))),
+            ("Apply trigonometric identities", sp.trigsimp(source)),
+            ("Simplify powers and collect terms", sp.simplify(source)),
+        )
+        current = source
+        for explanation, candidate in candidates:
+            if candidate != current:
+                steps.append(f"{explanation}: ${sp.latex(candidate)}$.")
+                current = candidate
+        if current != result:
+            steps.append(f"SymPy's final simplification is ${sp.latex(result)}$.")
+        elif len(steps) == 1:
+            steps.append(f"The expression is already simplified: ${sp.latex(result)}$.")
+        return steps
+
+    if operation == "solve":
+        equations = context.get("equations")
+        if equations is None:
+            equations = [source] if isinstance(source, sp.Equality) else []
+        if not equations:
+            equations = [sp.Eq(source, 0)]
+        if len(equations) > 1:
+            steps = ["Write the system of equations:"]
+            steps.extend(f"${sp.latex(equation)}$." for equation in equations)
+            variables = sorted(
+                set().union(*(equation.free_symbols for equation in equations)),
+                key=str,
+            )
+            if len(equations) == 2 and len(variables) == 2:
+                isolated = sp.solve(equations[0], variables[0])
+                if len(isolated) == 1 and not isolated[0].has(variables[0]):
+                    substituted = sp.simplify(
+                        equations[1].lhs.subs(variables[0], isolated[0])
+                        - equations[1].rhs.subs(variables[0], isolated[0])
+                    )
+                    steps.append(
+                        f"Isolate ${sp.latex(variables[0])}$ from the first equation: "
+                        f"${sp.latex(variables[0])} = {sp.latex(isolated[0])}$."
+                    )
+                    steps.append(
+                        f"Substitute into the second equation and simplify: "
+                        f"${sp.latex(substituted)} = 0$."
+                    )
+            steps.append(f"Solving the system gives ${sp.latex(result)}$.")
+            return steps
+        equation = equations[0]
+        variable = context.get(
+            "variable",
+            next(iter(sorted(equation.free_symbols, key=str)), x),
+        )
+        moved = sp.expand(equation.lhs - equation.rhs)
+        factored = sp.factor(moved)
+        steps = [f"Start with ${sp.latex(equation)}$."]
+        steps.append(
+            "Move all variable terms to one side by subtracting the right-hand "
+            f"side from both sides: ${sp.latex(moved)} = 0$."
+        )
+        if factored != moved:
+            steps.append(f"Factor the resulting expression: ${sp.latex(factored)} = 0$.")
+            steps.append("Set each factor equal to zero and solve for the variable.")
+        else:
+            steps.append(f"Isolate ${sp.latex(variable)}$ while preserving equality.")
+        if isinstance(result, list) and result and isinstance(result[0], dict):
+            solution_parts = [
+                f"{sp.latex(key)} = {sp.latex(value)}"
+                for solution in result
+                for key, value in solution.items()
+            ]
+        elif isinstance(result, dict):
+            solution_parts = [
+                f"{sp.latex(key)} = {sp.latex(value)}"
+                for key, value in result.items()
+            ]
+        else:
+            solution_parts = [
+                f"{sp.latex(variable)} = {sp.latex(value)}"
+                for value in (result if isinstance(result, (list, tuple, sp.FiniteSet)) else [result])
+            ]
+        steps.append("Solution: $" + ",\\quad ".join(solution_parts) + "$.")
+        return steps
+
+    if operation in {"arithmetic", "expression"}:
+        expression_text = context.get("expression_text", source)
+        steps = [
+            "Evaluate from the innermost parentheses outward, then apply exponents, "
+            "multiplication/division, and addition/subtraction."
+        ]
+        if isinstance(expression_text, str):
+            unevaluated = parse_expr(
+                expression_text,
+                local_dict=LOCAL_DICT,
+                transformations=TRANSFORMATIONS,
+                evaluate=False,
+            )
+            operations = []
+
+            def collect_operations(node):
+                for child in node.args:
+                    collect_operations(child)
+                if isinstance(node, (sp.Add, sp.Mul, sp.Pow)) and not node.free_symbols:
+                    operations.append(node)
+
+            collect_operations(unevaluated)
+            for operation_expr in operations:
+                steps.append(
+                    f"Evaluate ${sp.latex(operation_expr)}$ to get "
+                    f"${sp.latex(sp.simplify(operation_expr))}$."
+                )
+        steps.append(f"The simplified result is ${sp.latex(result)}$.")
+        return steps
+
+    if operation == "unit_conversion":
+        value = context["value"]
+        unit_from = context["unit_from"]
+        unit_to = context["unit_to"]
+        temperature_aliases = {
+            "c": "c", "celsius": "c",
+            "f": "f", "fahrenheit": "f",
+            "k": "k", "kelvin": "k",
+        }
+        source_temp = temperature_aliases.get(unit_from.lower())
+        target_temp = temperature_aliases.get(unit_to.lower())
+        if source_temp and target_temp:
+            steps = [f"Start with ${value:g}^\\circ\\mathrm{{{source_temp.upper()}}}$."]
+            if source_temp == "f":
+                celsius = (value - 32) * 5 / 9
+                steps.append(
+                    f"Convert to Celsius: $({value:g} - 32)\\times\\frac{{5}}{{9}}"
+                    f" = {celsius:.6g}^\\circ\\mathrm{{C}}$."
+                )
+            elif source_temp == "k":
+                celsius = value - 273.15
+                steps.append(f"Convert to Celsius: ${value:g} - 273.15 = {celsius:.6g}^\\circ\\mathrm{{C}}$.")
+            else:
+                celsius = value
+            if target_temp == "f":
+                steps.append(
+                    f"Convert Celsius to Fahrenheit: "
+                    f"${celsius:.6g}\\times\\frac{{9}}{{5}} + 32 = {result:.6g}^\\circ\\mathrm{{F}}$."
+                )
+            elif target_temp == "k":
+                steps.append(f"Convert Celsius to Kelvin: ${celsius:.6g} + 273.15 = {result:.6g}\\,\\mathrm{{K}}$.")
+            else:
+                steps.append(f"The converted temperature is ${result:.6g}^\\circ\\mathrm{{C}}$.")
+            return steps
+        factor_from = UNIT_FACTORS[unit_from.lower()][1]
+        factor_to = UNIT_FACTORS[unit_to.lower()][1]
+        base_value = value * factor_from
+        steps = [
+            f"Convert ${value:g}\\,\\mathrm{{{unit_from}}}$ to the base unit: "
+            f"${value:g}\\times {factor_from:g} = {base_value:.6g}$.",
+            f"Convert from the base unit to ${unit_to}$: "
+            f"${base_value:.6g}\\div {factor_to:g} = {result:.6g}\\,\\mathrm{{{unit_to}}}$.",
+        ]
+        return steps
+
+    return [f"Result: ${sp.latex(result)}$."]
 
 
 def _eigenvects_latex(result):
@@ -4285,8 +4873,13 @@ def _handle_universal_query(raw_query: str):
             )
             st.latex(result_latex)
             record_solution_answer(result_latex)
-            record_solution_steps(
-                [f"Convert {val:g} {u1} to {res:.6g} {u2}."]
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "unit_conversion",
+                    {"value": val, "unit_from": u1, "unit_to": u2},
+                    res,
+                ),
             )
             return
         st.warning("Those units are incompatible or not recognized.")
@@ -4304,7 +4897,11 @@ def _handle_universal_query(raw_query: str):
                 break
             lhs, rhs = p.split("=", 1)
             try:
-                eq = sp.Eq(clean_and_parse(lhs), clean_and_parse(rhs))
+                eq = sp.Eq(
+                    clean_and_parse(lhs),
+                    clean_and_parse(rhs),
+                    evaluate=False,
+                )
                 eqs.append(eq)
                 all_syms.update(eq.free_symbols)
             except Exception:
@@ -4330,24 +4927,10 @@ def _handle_universal_query(raw_query: str):
                     for solution in sol
                 )
             )
-            with st.expander("Show Step-by-Step Solution"):
-                variables = sorted(all_syms, key=str)
-                steps = (
-                    system_substitution_steps(eqs, variables)
-                    if len(eqs) == 2 and len(variables) == 2
-                    else None
-                )
-                if steps:
-                    record_solution_steps(steps)
-                    for step in steps:
-                        st.latex(step)
-                else:
-                    fallback_step = (
-                        "Substitution steps are available when equation 1 uniquely "
-                        "isolates the first variable in a two-variable system."
-                    )
-                    record_solution_steps([fallback_step])
-                    st.write(fallback_step)
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps("solve", {"equations": eqs}, sol),
+            )
             if len(eqs) == 2 and x in all_syms and y in all_syms:
                 y_exprs, labels = [], []
                 for idx, eq in enumerate(eqs, 1):
@@ -4373,12 +4956,153 @@ def _handle_universal_query(raw_query: str):
         return
 
     # 3. Strip conversational prefixes
+    simplify_requested = bool(re.match(r"^simplify\b", q, re.IGNORECASE))
     cleaned = re.sub(
         r"^(what is|calculate|compute|solve|evaluate|find|simplify)\s+",
         "",
         q,
         flags=re.IGNORECASE,
     ).strip().rstrip("?")
+
+    calculus_call = re.fullmatch(
+        r"(diff|differentiate|derivative|integrate|integral|limit)\s*\((.*)\)",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if calculus_call:
+        try:
+            operation = calculus_call.group(1).lower()
+            arguments = _split_top_level_commas(calculus_call.group(2))
+            result, _, expr = _parse_calculus_call(cleaned)
+            variable = clean_and_parse(arguments[1]) if len(arguments) > 1 and operation != "limit" else x
+            context = {"expression": expr, "variable": variable}
+            if operation == "limit":
+                context["variable"] = clean_and_parse(arguments[1])
+                context["point"] = clean_and_parse(
+                    arguments[2].replace("infinity", "oo").replace("inf", "oo")
+                )
+                operation = "limit"
+                heading = "Limit Result"
+            elif operation in {"integrate", "integral"}:
+                operation = "integrate"
+                if len(arguments) == 4:
+                    context["bounds"] = (
+                        clean_and_parse(arguments[2]),
+                        clean_and_parse(arguments[3]),
+                    )
+                    heading = "Definite Integral"
+                else:
+                    heading = "Indefinite Integral"
+            else:
+                operation = "diff"
+                heading = "Derivative Result"
+            st.subheader(heading)
+            st.latex(sp.latex(result))
+            record_solution_answer(sp.latex(result))
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(operation, context, result),
+            )
+        except Exception:
+            st.warning("Could not evaluate that calculus operation.")
+        return
+
+    series_call = re.fullmatch(r"series\s*\((.*)\)", cleaned, re.IGNORECASE)
+    if series_call:
+        try:
+            arguments = _split_top_level_commas(series_call.group(1))
+            expr = clean_and_parse(arguments[0])
+            variable = clean_and_parse(arguments[1]) if len(arguments) > 1 else x
+            center = clean_and_parse(arguments[2]) if len(arguments) > 2 else sp.Integer(0)
+            order = int(clean_and_parse(arguments[3])) if len(arguments) > 3 else 6
+            result = sp.series(expr, variable, center, order)
+            st.subheader("Taylor Series")
+            st.latex(sp.latex(result))
+            record_solution_answer(sp.latex(result))
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "series",
+                    {"expression": expr, "variable": variable, "center": center, "order": order},
+                    result,
+                ),
+            )
+        except (IndexError, TypeError, ValueError, SyntaxError):
+            st.warning("Use series(expression, variable, center, order) for a Taylor series.")
+        return
+
+    symbolic_call = re.fullmatch(
+        r"(apart|factor|expand|simplify)\s*\((.*)\)", cleaned, re.IGNORECASE
+    )
+    if symbolic_call:
+        try:
+            operation = symbolic_call.group(1).lower()
+            expr = (
+                parse_expr(
+                    symbolic_call.group(2),
+                    local_dict=LOCAL_DICT,
+                    transformations=TRANSFORMATIONS,
+                    evaluate=False,
+                )
+                if operation == "simplify"
+                else clean_and_parse(symbolic_call.group(2))
+            )
+            result = {
+                "apart": sp.apart,
+                "factor": sp.factor,
+                "expand": sp.expand,
+                "simplify": sp.simplify,
+            }[operation](expr)
+            st.subheader(operation.title())
+            st.latex(f"{sp.latex(expr)} = {sp.latex(result)}")
+            record_solution_answer(sp.latex(result))
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(operation, expr, result),
+            )
+        except Exception:
+            st.warning(f"Could not perform {symbolic_call.group(1)} on that expression.")
+        return
+
+    solve_call = re.fullmatch(r"solve\s*\((.*)\)", cleaned, re.IGNORECASE)
+    if solve_call:
+        try:
+            arguments = _split_top_level_commas(solve_call.group(1))
+            equation_text = arguments[0]
+            if "=" in equation_text:
+                lhs_text, rhs_text = equation_text.split("=", 1)
+                equation = sp.Eq(
+                    clean_and_parse(lhs_text),
+                    clean_and_parse(rhs_text),
+                    evaluate=False,
+                )
+            else:
+                equation = sp.Eq(
+                    clean_and_parse(equation_text),
+                    0,
+                    evaluate=False,
+                )
+            variable = clean_and_parse(arguments[1]) if len(arguments) > 1 else next(
+                iter(sorted(equation.free_symbols, key=str)), x
+            )
+            solutions = sp.solve(equation, variable)
+            st.subheader("Equation Solution")
+            st.latex(
+                f"{sp.latex(equation)} \\implies "
+                f"{sp.latex(variable)} \\in {sp.latex(sp.FiniteSet(*solutions))}"
+            )
+            record_solution_answer(", ".join(sp.latex(value) for value in solutions))
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "solve",
+                    {"expression": equation, "variable": variable},
+                    solutions,
+                ),
+            )
+        except (IndexError, TypeError, ValueError, SyntaxError):
+            st.warning("Use solve(equation, variable) to solve an equation.")
+        return
 
     # 4. Differential equations
     ode_text = re.sub(r"^ode\b\s*", "", cleaned, flags=re.IGNORECASE)
@@ -4397,8 +5121,8 @@ def _handle_universal_query(raw_query: str):
                 "Show Step-by-Step Solution",
                 [
                     "Interpret y' and y'' as derivatives of y(x) with respect to x.",
-                    f"Solve the differential equation {sp.latex(eq)} using SymPy's dsolve.",
-                    f"General solution: {sp.latex(solution)}",
+                    f"Solve the differential equation ${sp.latex(eq)}$ using SymPy's dsolve.",
+                    f"General solution: ${sp.latex(solution)}$.",
                 ],
             )
         except Exception:
@@ -4422,10 +5146,11 @@ def _handle_universal_query(raw_query: str):
             record_solution_answer(sp.latex(result))
             show_steps(
                 "Show Step-by-Step Solution",
-                [
-                    f"Expand {sp.latex(expr)} around x = {sp.latex(center)} through order {order - 1}.",
-                    f"Series expansion: {sp.latex(result)}",
-                ],
+                build_human_steps(
+                    "series",
+                    {"expression": expr, "variable": x, "center": center, "order": order},
+                    result,
+                ),
             )
         except Exception:
             st.warning("Could not expand that expression as a series.")
@@ -4451,8 +5176,9 @@ def _handle_universal_query(raw_query: str):
             show_steps(
                 "Show Step-by-Step Solution",
                 [
-                    f"Sum {sp.latex(expr)} over {sp.latex(index)} from {sp.latex(lower)} to {sp.latex(upper)}.",
-                    f"Evaluated sum: {sp.latex(result)}",
+                    f"Sum ${sp.latex(expr)}$ over ${sp.latex(index)}$ "
+                    f"from ${sp.latex(lower)}$ to ${sp.latex(upper)}$.",
+                    f"Evaluated sum: ${sp.latex(result)}$.",
                 ],
             )
         except Exception:
@@ -4473,7 +5199,16 @@ def _handle_universal_query(raw_query: str):
                 record_solution_answer(sp.latex(result))
                 show_steps(
                     "Show Step-by-Step Solution",
-                    [f"Apply {command} to {sp.latex(expr)}.", f"Result: {sp.latex(result)}"],
+                    build_human_steps(
+                        command,
+                        expr,
+                        result,
+                    )
+                    if command == "apart"
+                    else [
+                        f"Apply {command} to ${sp.latex(expr)}$.",
+                        f"Result: ${sp.latex(result)}$.",
+                    ],
                 )
             except Exception:
                 st.warning(f"Could not perform {command} on that expression.")
@@ -4504,7 +5239,7 @@ def _handle_universal_query(raw_query: str):
             record_solution_answer(result_latex)
             show_steps(
                 "Show Step-by-Step Solution",
-                _matrix_solution_steps(operation, matrix, result),
+                build_human_steps(operation, matrix, result),
             )
         except (ValueError, TypeError, SyntaxError, sp.matrices.exceptions.NonInvertibleMatrixError):
             st.warning("Could not perform that matrix operation. Check the matrix format and operation.")
@@ -4635,7 +5370,7 @@ def _handle_universal_query(raw_query: str):
         lhs_str, rhs_str = cleaned.split("=", 1)
         try:
             lhs, rhs = clean_and_parse(lhs_str), clean_and_parse(rhs_str)
-            eq = sp.Eq(lhs, rhs)
+            eq = sp.Eq(lhs, rhs, evaluate=False)
             vars_in_eq = list(eq.free_symbols)
             preferred = [x, y, z, t, n]
             var = next((v for v in preferred if v in vars_in_eq), vars_in_eq[0] if vars_in_eq else x)
@@ -4646,26 +5381,47 @@ def _handle_universal_query(raw_query: str):
             st.subheader("Equation Solution")
             st.latex(sp.latex(eq) + r" \implies " + solution_latex)
             record_solution_answer(solution_latex)
-            moved = sp.expand(lhs - rhs)
-            factored = sp.factor(moved)
-            steps = [
-                "Move all terms to the left-hand side and set the equation equal to zero.",
-                sp.latex(moved) + " = 0",
-                "Factor the left-hand side.",
-                sp.latex(factored) + " = 0",
-                "Set each factor equal to zero and solve for the variable.",
-                solution_latex,
-            ]
-            record_solution_steps(steps)
-            with st.expander("Step-by-Step Explanation", expanded=True):
-                st.write(steps[0])
-                st.latex(steps[1])
-                st.write(steps[2])
-                st.latex(steps[3])
-                st.write(steps[4])
-                st.latex(steps[5])
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "solve",
+                    {"expression": eq, "variable": var},
+                    sols,
+                ),
+            )
         except Exception:
             st.warning("Could not parse that equation.")
+        return
+
+    definite_integral_match = re.match(
+        r"^(?:integrate|integral)\s+(.+?)\s+from\s+(.+?)\s+to\s+(.+)$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if definite_integral_match:
+        try:
+            expression_text, lower_text, upper_text = definite_integral_match.groups()
+            expr = clean_and_parse(expression_text)
+            lower = clean_and_parse(lower_text)
+            upper = clean_and_parse(upper_text)
+            result = sp.integrate(expr, (x, lower, upper))
+            st.subheader("Definite Integral")
+            st.latex(
+                r"\int_{" + sp.latex(lower) + r"}^{" + sp.latex(upper)
+                + r"} \left(" + sp.latex(expr) + r"\right)\,dx = "
+                + sp.latex(result)
+            )
+            record_solution_answer(sp.latex(result))
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "integrate",
+                    {"expression": expr, "variable": x, "bounds": (lower, upper)},
+                    result,
+                ),
+            )
+        except Exception:
+            st.warning("Could not evaluate that definite integral.")
         return
 
     # 6. Integral
@@ -4677,22 +5433,10 @@ def _handle_universal_query(raw_query: str):
             st.subheader("Indefinite Integral")
             st.latex(r"\int \left(" + sp.latex(expr) + r"\right)\,dx = " + sp.latex(res) + " + C")
             record_solution_answer(sp.latex(res) + " + C")
-            if isinstance(expr, sp.Add):
-                initial_step = "Use linearity to integrate each term separately."
-            elif isinstance(expr, sp.Pow) and expr.base == x:
-                initial_step = "Apply the power antiderivative rule: increase the exponent by one, then divide by the new exponent."
-            else:
-                initial_step = "Apply the corresponding standard antiderivative rule to the expression."
-            steps = [
-                initial_step,
-                "Add the constant of integration, + C.",
-                r"\frac{d}{dx}\left(" + sp.latex(res) + r"\right) = " + sp.latex(sp.diff(res, x)),
-            ]
-            record_solution_steps(steps)
-            with st.expander("Step-by-Step Explanation", expanded=True):
-                st.write(steps[0])
-                st.write(steps[1])
-                st.latex(steps[2])
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps("integrate", expr, res),
+            )
         except Exception:
             st.warning("Could not integrate that expression.")
         return
@@ -4711,8 +5455,13 @@ def _handle_universal_query(raw_query: str):
             st.subheader("Limit Result")
             st.latex(r"\lim_{x \to " + sp.latex(pt) + r"} \left(" + sp.latex(expr) + r"\right) = " + sp.latex(res))
             record_solution_answer(sp.latex(res))
-            record_solution_steps(
-                [rf"\lim_{{x \to {sp.latex(pt)}}} \left({sp.latex(expr)}\right) = {sp.latex(res)}"]
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    "limit",
+                    {"expression": expr, "variable": x, "point": pt},
+                    res,
+                ),
             )
         except Exception:
             st.warning("Could not evaluate that limit.")
@@ -4726,7 +5475,10 @@ def _handle_universal_query(raw_query: str):
             st.subheader("Factored Form")
             st.latex(sp.latex(expr) + " = " + sp.latex(result))
             record_solution_answer(sp.latex(result))
-            record_solution_steps([sp.latex(expr) + " = " + sp.latex(result)])
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps("factor", expr, result),
+            )
         except Exception:
             st.warning("Could not factor that expression.")
         return
@@ -4739,13 +5491,20 @@ def _handle_universal_query(raw_query: str):
             st.subheader("Expanded Form")
             st.latex(sp.latex(expr) + " = " + sp.latex(result))
             record_solution_answer(sp.latex(result))
-            record_solution_steps([sp.latex(expr) + " = " + sp.latex(result)])
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps("expand", expr, result),
+            )
         except Exception:
             st.warning("Could not expand that expression.")
         return
 
     # 10. Derivative
-    deriv_match = re.match(r"^(?:derivative|differentiate|d/dx)\s+(?:of\s+)?(.+)$", cleaned, flags=re.IGNORECASE)
+    deriv_match = re.match(
+        r"^(?:diff|derivative|differentiate|d/dx)\s+(?:of\s+)?(.+)$",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     if deriv_match:
         try:
             expr = clean_and_parse(deriv_match.group(1))
@@ -4755,11 +5514,10 @@ def _handle_universal_query(raw_query: str):
             st.latex(r"\frac{d}{dx}\left(" + sp.latex(expr) + r"\right) = " + sp.latex(d1))
             st.latex(r"\frac{d^2}{dx^2}\left(" + sp.latex(expr) + r"\right) = " + sp.latex(d2))
             record_solution_answer(sp.latex(d1))
-            steps = derivative_steps(expr, d1)
-            record_solution_steps(steps)
-            with st.expander("Step-by-Step Explanation", expanded=True):
-                for step in steps:
-                    st.write(step)
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps("diff", expr, d1),
+            )
         except Exception:
             st.warning("Could not differentiate that expression.")
         return
@@ -4767,23 +5525,36 @@ def _handle_universal_query(raw_query: str):
     # 11. General Evaluation / Fallback
     try:
         arith_query = re.sub(r"(?<=[0-9)])\s*[xX×]\s*(?=[0-9(])", "*", cleaned)
-        expr = clean_and_parse(arith_query)
+        expr = (
+            parse_expr(
+                arith_query,
+                local_dict=LOCAL_DICT,
+                transformations=TRANSFORMATIONS,
+                evaluate=False,
+            )
+            if simplify_requested
+            else clean_and_parse(arith_query)
+        )
         simplified = sp.simplify(expr)
         st.subheader("Result")
         st.latex(sp.latex(expr) + " = " + sp.latex(simplified))
         record_solution_answer(sp.latex(simplified))
-        if not simplified.free_symbols:
-            steps = arithmetic_steps(arith_query)
-            record_solution_steps(steps)
-            with st.expander("Step-by-Step Explanation", expanded=True):
-                for step in steps:
-                    st.write(step)
+        if not simplified.free_symbols or simplify_requested:
+            operation = "simplify" if simplify_requested else "arithmetic"
+            show_steps(
+                "Show Step-by-Step Solution",
+                build_human_steps(
+                    operation,
+                    {"expression": expr, "expression_text": arith_query},
+                    simplified,
+                ),
+            )
         if not simplified.free_symbols:
             try:
                 decimal_value = complex(simplified.evalf())
                 st.write(f"**Decimal:** `{decimal_value:g}`")
             except (TypeError, ValueError, OverflowError):
-                st.write(f"**Exact value:** `{sp.latex(simplified)}`")
+                st.markdown(f"**Exact value:** ${sp.latex(simplified)}$")
     except Exception:
         st.warning("Could not parse that expression. Try `(5 + 6) * 5` or `derivative of x^3`.")
 
