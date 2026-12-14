@@ -5762,19 +5762,62 @@ SHAREABLE_STATE = {
 }
 
 
-def sync_shareable_state():
+SHAREABLE_QUERY_DEFAULTS = {
+    "q": "",
+    "fx": "sin(sqrt(x^2 + y^2))",
+    "xr": "-5,5",
+    "yr": "-5,5",
+    "cs": "Viridis",
+    "sim": "Projectile Motion with Air Drag",
+    "v": "50.0",
+    "angle": "45.0",
+    "g": "9.8",
+    "drag": "0.02",
+    "mass": "1.0",
+    "spring": "20.0",
+    "damping": "2.0",
+    "resistance": "100.0",
+    "inductance": "0.1",
+    "capacitance": "0.001",
+    "voltage": "12.0",
+}
+
+
+def _is_explicit_shared_problem_link(parameters):
+    if parameters.get("share") == "1":
+        return True
+    query = parameters.get("q")
+    if isinstance(query, str) and query.strip():
+        return True
+    return any(
+        name in parameters and str(parameters[name]) != default
+        for name, default in SHAREABLE_QUERY_DEFAULTS.items()
+        if name != "q"
+    )
+
+
+def clear_unshared_query_params():
+    parameters = st.query_params.to_dict()
+    if parameters and not _is_explicit_shared_problem_link(parameters):
+        st.query_params.clear()
+
+
+def generate_shareable_link():
+    parameters = {}
     for query_name, (state_key, formatter) in SHAREABLE_STATE.items():
-        if state_key not in st.session_state:
-            continue
         value = formatter(st.session_state[state_key])
-        if query_name == "q" and not value:
-            if query_name in st.query_params:
-                del st.query_params[query_name]
-        elif _query_value(query_name) != value:
-            st.query_params[query_name] = value
-    st.session_state["_share_query_snapshot"] = {
-        query_name: _query_value(query_name) for query_name in SHAREABLE_STATE
-    }
+        if query_name != "q" or value:
+            parameters[query_name] = value
+    parameters["share"] = "1"
+    query_string = urlencode(parameters, doseq=True)
+    context = getattr(st, "context", None)
+    current_url = getattr(context, "url", "")
+    if current_url:
+        base_url = current_url.split("?", 1)[0].split("#", 1)[0]
+        share_link = f"{base_url}?{query_string}"
+    else:
+        share_link = f"?{query_string}"
+    st.session_state["_share_link_text"] = share_link
     st.session_state["_share_link_ready"] = True
 
 
@@ -6340,6 +6383,7 @@ theme_css = theme_css.replace("__CONTROL_TEXT__", theme_control_text)
 theme_css = theme_css.replace("__CONTROL_BORDER__", theme_control_border)
 st.markdown(theme_css, unsafe_allow_html=True)
 
+clear_unshared_query_params()
 initialize_shareable_state()
 legacy_tab_labels = {
     "Step-by-Step Study Mode": "OmniMath Solver",
@@ -6555,17 +6599,13 @@ with st.sidebar.expander("Shareable problem link"):
     st.button(
         "Copy Shareable Link",
         key="create_shareable_link",
-        on_click=sync_shareable_state,
+        on_click=generate_shareable_link,
     )
     if st.session_state.get("_share_link_ready"):
-        query_string = urlencode(st.query_params.to_dict(), doseq=True)
-        if query_string:
-            st.caption("The share link is ready. Copy the URL or query string:")
-            st.code(f"?{query_string}", language="text")
-        else:
-            st.caption("Enter a problem or adjust a graph/simulator before sharing.")
+        st.caption("The share link is ready. Copy it from the text below:")
+        st.code(st.session_state["_share_link_text"], language="text")
     else:
-        st.caption("Click the button to add the current app settings to the URL.")
+        st.caption("Click the button to create a shareable URL.")
 st.sidebar.download_button(
     "Download OmniMath app (.html)",
     data=offline_calculator_html(),
