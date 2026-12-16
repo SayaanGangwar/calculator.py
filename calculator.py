@@ -1546,6 +1546,24 @@ def _clean_agent_api_key(value):
 
 
 def _configured_agent_api_key():
+    try:
+        key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
+    except FileNotFoundError:
+        key = None
+    if not key:
+        key = _clean_agent_api_key(os.getenv("GEMINI_API_KEY"))
+    if key:
+        return "gemini", key
+
+    key = _clean_agent_api_key(os.getenv("OPENAI_API_KEY"))
+    if key:
+        return "openai", key
+    try:
+        key = _clean_agent_api_key(st.secrets.get("OPENAI_API_KEY"))
+    except FileNotFoundError:
+        key = None
+    if key:
+        return "openai", key
     return "pollinations", ""
 
 
