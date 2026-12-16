@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">OmniMath</title>
+  <desc id="desc">A blue and cyan mathematical cube logo</desc>
+  <defs>
+    <linearGradient id="bg" x1="82" y1="64" x2="430" y2="448" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="0.48" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#A78BFA"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="88" fill="#0B1224" stroke="#38BDF8" stroke-width="18"/>
+  <path d="M256 92L398 174V338L256 420L114 338V174L256 92Z" fill="url(#bg)" stroke="#CFFAFE" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M256 92V256L398 174M256 256L114 174M256 256V420" fill="none" stroke="#E0F2FE" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M182 294H220L256 220L292 294H330" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="256" cy="256" r="16" fill="#FFFFFF"/>
+</svg>

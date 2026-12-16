@@ -16,18 +16,32 @@ def offline_js_calculator_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="application-name" content="OmniMath STEM Studio">
-<meta name="description" content="Interactive mathematics and physics learning with step-by-step study tools and STEM visualizations.">
-<title>OmniMath STEM Studio — Interactive Mathematics &amp; Physics Learning</title>
+<meta name="application-name" content="OmniMath">
+<meta name="title" content="OmniMath">
+<meta name="description" content="A focused workspace for solving, graphing, and practicing math.">
+<meta name="google-site-verification" content="h3snhgwISajh6Eb1zvK3vrbl3v1Ywp-5Hhu7G4rY7DU">
+<meta property="og:title" content="OmniMath">
+<meta property="og:description" content="A focused workspace for solving, graphing, and practicing math.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="/omnimath-logo.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="OmniMath">
+<meta name="twitter:description" content="A focused workspace for solving, graphing, and practicing math.">
+<meta name="twitter:image" content="/omnimath-logo.svg">
+<title>OmniMath</title>
+<link rel="icon" type="image/svg+xml" href="/omnimath-logo.svg">
+<link rel="apple-touch-icon" href="/omnimath-logo.svg">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.css">
 <style>
 html, body, #root { margin: 0; min-height: 100%; }
 body { background: #0B0F19; color: #F8FAFC; font-family: sans-serif; }
-#loading { padding: 2rem; text-align: center; }
+#loading { min-height: 100vh; display: grid; place-content: center; gap: 18px; padding: 2rem; text-align: center; }
+#loading img { width: 160px; height: 160px; object-fit: contain; margin: 0 auto; filter: drop-shadow(0 14px 28px rgba(56, 189, 248, 0.24)); }
+#loading strong { font-size: 28px; letter-spacing: 0; }
 </style>
 </head>
 <body>
-<div id="root"><p id="loading">Loading OmniMath. Internet access is needed to fetch Stlite and Python packages.</p></div>
+<div id="root"><div id="loading"><img src="/omnimath-logo.svg" alt="OmniMath"><strong>OmniMath</strong><span>Loading. Internet access is needed to fetch Python packages.</span></div></div>
 <script type="module">
 import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@0.90.0/build/stlite.js";
 const calculatorSource = __OMNIMATH_SOURCE_JSON__;
