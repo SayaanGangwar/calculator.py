@@ -1547,6 +1547,15 @@ def _clean_agent_api_key(value):
 
 def _configured_agent_api_key():
     try:
+        key = _clean_agent_api_key(st.secrets.get("POLLINATIONS_API_KEY"))
+    except FileNotFoundError:
+        key = None
+    if not key:
+        key = _clean_agent_api_key(os.getenv("POLLINATIONS_API_KEY"))
+    if key:
+        return "pollinations", key
+
+    try:
         key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
     except FileNotFoundError:
         key = None
@@ -1576,7 +1585,7 @@ def _agent_api_configuration():
     provider, key = _configured_agent_api_key()
     if provider == "pollinations":
         selected = st.session_state.get("ai_agent_provider", "pollinations")
-        return selected, ""
+        return selected, key
     if key:
         return provider, key
     user_key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
@@ -1601,13 +1610,14 @@ def _redact_agent_secrets(value):
     secrets = {
         secret
         for secret in (
+            os.getenv("POLLINATIONS_API_KEY"),
             os.getenv("GEMINI_API_KEY"),
             os.getenv("OPENAI_API_KEY"),
             _clean_agent_api_key(st.session_state.get("ai_agent_api_key")),
         )
         if secret
     }
-    for name in ("GEMINI_API_KEY", "OPENAI_API_KEY"):
+    for name in ("POLLINATIONS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
         try:
             secret = _clean_agent_api_key(st.secrets.get(name))
         except (FileNotFoundError, KeyError):
@@ -1831,13 +1841,15 @@ def _request_agent_completion(
         ],
     }
     endpoint = (
-        "https://text.pollinations.ai/openai"
+        "https://gen.pollinations.ai/v1/chat/completions"
         if provider == "pollinations"
         else "https://api.openai.com/v1/chat/completions"
     )
     headers = {"Content-Type": "application/json"}
     if provider == "pollinations":
         headers["Accept"] = "application/json"
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
     elif api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     request = Request(
