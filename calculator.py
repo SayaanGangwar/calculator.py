@@ -1546,46 +1546,36 @@ def _clean_agent_api_key(value):
 
 
 def _configured_agent_api_key():
-    try:
-        key = _clean_agent_api_key(st.secrets.get("GEMINI_API_KEY"))
-    except FileNotFoundError:
-        key = None
-    if not key:
-        key = _clean_agent_api_key(os.getenv("GEMINI_API_KEY"))
-    if key:
-        return "gemini", key
-
-    key = _clean_agent_api_key(os.getenv("OPENAI_API_KEY"))
-    if key:
-        return "openai", key
-    try:
-        key = _clean_agent_api_key(st.secrets.get("OPENAI_API_KEY"))
-    except FileNotFoundError:
-        key = None
-    if key:
-        return "openai", key
-    return None, None
+    return "pollinations", ""
 
 
 def _agent_api_configuration():
     if sys.platform == "emscripten":
         user_key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
-        return ("gemini", user_key) if user_key else (None, None)
+        if user_key:
+            return st.session_state.get("ai_agent_provider", "pollinations"), user_key
+        return "pollinations", ""
     provider, key = _configured_agent_api_key()
+    if provider == "pollinations":
+        selected = st.session_state.get("ai_agent_provider", "pollinations")
+        return selected, ""
     if key:
         return provider, key
     user_key = _clean_agent_api_key(st.session_state.get("ai_agent_api_key"))
     if user_key:
         return st.session_state.get("ai_agent_provider", "gemini"), user_key
-    return None, None
+    return "pollinations", ""
 
 
 def _sync_agent_provider():
-    st.session_state["ai_agent_provider"] = (
-        "gemini"
-        if st.session_state["ai_agent_provider_choice"] == "Gemini"
-        else "openai"
-    )
+    provider_names = {
+        "Pollinations": "pollinations",
+        "Gemini": "gemini",
+        "OpenAI": "openai",
+    }
+    st.session_state["ai_agent_provider"] = provider_names[
+        st.session_state["ai_agent_provider_choice"]
+    ]
 
 
 def _redact_agent_secrets(value):
@@ -1810,7 +1800,7 @@ def _request_agent_completion(
         return stream_response()
 
     body = {
-        "model": "gpt-4o-mini",
+        "model": "openai" if provider == "pollinations" else "gpt-4o-mini",
         "messages": [
             {"role": "system", "content": system_instruction},
             *[
@@ -1822,32 +1812,45 @@ def _request_agent_completion(
             ],
         ],
     }
+    endpoint = (
+        "https://text.pollinations.ai/openai"
+        if provider == "pollinations"
+        else "https://api.openai.com/v1/chat/completions"
+    )
+    headers = {"Content-Type": "application/json"}
+    if provider == "pollinations":
+        headers["Accept"] = "application/json"
+    elif api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     request = Request(
-        "https://api.openai.com/v1/chat/completions",
+        endpoint,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:
         with urlopen(request, timeout=30) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except HTTPError as exc:
+        provider_name = "Pollinations" if provider == "pollinations" else "OpenAI"
         raise RuntimeError(
-            f"OpenAI API request failed (HTTP {exc.code}). "
-            "Check the API key, quota, and request settings."
+            f"{provider_name} API request failed (HTTP {exc.code}). "
+            "Please try again later or check the provider settings."
         ) from None
     except (URLError, TimeoutError, OSError):
+        provider_name = "Pollinations" if provider == "pollinations" else "OpenAI"
         raise RuntimeError(
-            "Could not reach the OpenAI API. Please try again later."
+            f"Could not reach the {provider_name} API. Please try again later."
         ) from None
     except (UnicodeDecodeError, json.JSONDecodeError):
+        provider_name = "Pollinations" if provider == "pollinations" else "OpenAI"
         raise RuntimeError(
-            "The OpenAI API returned an invalid response."
+            f"The {provider_name} API returned an invalid response."
         ) from None
     except Exception:
+        provider_name = "Pollinations" if provider == "pollinations" else "OpenAI"
         raise RuntimeError(
-            "OpenAI API request failed. Check the API key, quota, "
-            "and request settings."
+            f"{provider_name} API request failed. Please try again later."
         ) from None
 
     try:
@@ -1942,8 +1945,8 @@ def _generate_practice_problem(
     practice_history,
 ):
     provider, api_key = _agent_api_configuration()
-    if provider != "gemini" or not api_key:
-        raise RuntimeError("A Gemini API key is required to generate practice questions.")
+    if provider not in {"gemini", "pollinations", "openai"}:
+        raise RuntimeError("An AI provider is required to generate practice questions.")
     _check_agent_rate_limit()
     repeated_question_error = None
     for _ in range(3):
@@ -1961,7 +1964,7 @@ def _generate_practice_problem(
             ensure_ascii=False,
         )
         completion = _request_agent_completion(
-            "gemini",
+            provider,
             api_key,
             [{"role": "user", "content": context}],
             system_instruction=PRACTICE_GENERATION_SYSTEM_PROMPT,
@@ -3155,7 +3158,7 @@ def _local_agent_response(prompt: str, conversation):
 
 def _generate_agent_response(prompt: str, conversation, stream_writer=None):
     provider, api_key = _agent_api_configuration()
-    if not api_key:
+    if not api_key and provider != "pollinations":
         answer, target, send_expression = _local_agent_response(prompt, conversation)
         return answer, target, send_expression, "Local SymPy"
     if provider is None:
@@ -6140,15 +6143,22 @@ st.sidebar.caption("Choose a workspace from the tabs in the main panel.")
 configured_agent_provider, configured_agent_key = _configured_agent_api_key()
 st.sidebar.subheader("🔐 API key status")
 if sys.platform == "emscripten":
-    st.sidebar.caption(
-        "Optional Gemini key for AI responses; kept in this browser session."
+    st.sidebar.caption("Pollinations AI is active; no API key required.")
+    st.sidebar.selectbox(
+        "Provider",
+        ["Pollinations", "Gemini", "OpenAI"],
+        key="ai_agent_provider_choice",
+        on_change=_sync_agent_provider,
     )
-    st.sidebar.text_input(
-        "Gemini API Key",
-        type="password",
-        key="ai_agent_api_key",
-        help="The key is used for Gemini requests during this app session only.",
-    )
+    if st.session_state.get("ai_agent_provider_choice") != "Pollinations":
+        st.sidebar.text_input(
+            "Optional API key",
+            type="password",
+            key="ai_agent_api_key",
+            help="Used only in this browser session for the selected provider.",
+        )
+elif configured_agent_provider == "pollinations":
+    st.sidebar.caption("Pollinations AI is active; no API key required.")
 elif configured_agent_key:
     st.sidebar.caption(
         f"{configured_agent_provider.title()} key detected from app settings; the key is hidden."
@@ -6158,7 +6168,7 @@ else:
     with st.sidebar.expander("Configure an API key"):
         st.selectbox(
             "Provider",
-            ["Gemini", "OpenAI"],
+            ["Pollinations", "Gemini", "OpenAI"],
             key="ai_agent_provider_choice",
             on_change=_sync_agent_provider,
         )
