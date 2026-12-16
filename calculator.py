@@ -39,6 +39,11 @@ st.set_page_config(
 )
 
 st.markdown(
+    '<meta name="google-site-verification" content="h3snhgwISajh6Eb1zvK3vrbl3v1Ywp-5Hhu7G4rY7DU" />',
+    unsafe_allow_html=True,
+)
+
+st.markdown(
     """
     <style>
     h1 {
